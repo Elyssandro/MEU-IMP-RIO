@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { FUTURE_ENTERPRISES } from '../game/constants';
+import { ENTERPRISES } from '../game/constants';
 import { sound } from '../services/audio';
 import { Store, X, Check, Lock, DollarSign, Layers } from 'lucide-react';
 
@@ -19,6 +19,8 @@ export const FutureEnterprisesModal: React.FC<FutureEnterprisesModalProps> = ({
   currentMoney,
   currentStageId,
 }) => {
+  const enterprisesList = Object.values(ENTERPRISES);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4 sm:p-6">
       <div className="w-full max-w-4xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl flex flex-col max-h-[85vh] overflow-hidden">
@@ -30,7 +32,7 @@ export const FutureEnterprisesModal: React.FC<FutureEnterprisesModalProps> = ({
               <span>ARQUITETURA DE EMPREENDIMENTOS</span>
             </div>
             <h2 className="text-xl font-bold text-white tracking-tight">
-              Catálogo de Futuros Negócios
+              Catálogo dos 10 Segmentos Empresariais
             </h2>
           </div>
 
@@ -47,14 +49,14 @@ export const FutureEnterprisesModal: React.FC<FutureEnterprisesModalProps> = ({
 
         {/* Intro */}
         <div className="px-6 py-3 bg-slate-950/40 border-b border-slate-800 text-xs text-slate-300">
-          Após completar a restauração do imóvel (Estágio 5: Operacional) e acumular capital com bicos, você poderá abrir seu negócio comercial e transformá-lo em uma grande fonte de receita.
+          Conheça os 10 ramos de atividade disponíveis no jogo com suas respectivas exigências estruturais e potenciais de faturamento.
         </div>
 
         {/* Lista de Empresas */}
         <div className="p-6 overflow-y-auto flex-1 grid grid-cols-1 md:grid-cols-2 gap-4">
-          {FUTURE_ENTERPRISES.map((ent) => {
+          {enterprisesList.map((ent) => {
             const hasCapital = currentMoney >= ent.estimatedInvestment;
-            const hasStage = currentStageId >= ent.minStageRequired;
+            const hasStage = currentStageId >= 5;
 
             return (
               <div
@@ -82,15 +84,15 @@ export const FutureEnterprisesModal: React.FC<FutureEnterprisesModalProps> = ({
                       <span className="text-emerald-400 font-semibold">{ent.revenuePotential}</span>
                     </div>
                     <div className="flex items-center justify-between">
-                      <span>Complexidade:</span>
-                      <span className="text-amber-400 font-semibold">{ent.complexity}</span>
+                      <span>Dificuldade:</span>
+                      <span className="text-amber-400 font-semibold">{ent.difficulty}</span>
                     </div>
                   </div>
 
                   <div className="text-[11px] text-slate-400 mb-2">
                     <span className="font-semibold text-slate-300 block mb-1">Equipamentos Chave:</span>
                     <div className="flex flex-wrap gap-1">
-                      {ent.keyEquipment.map((eq, i) => (
+                      {ent.keyEquipments.map((eq, i) => (
                         <span key={i} className="bg-slate-900 px-2 py-0.5 rounded text-[10px] text-slate-300 border border-slate-800">
                           {eq}
                         </span>
@@ -106,7 +108,7 @@ export const FutureEnterprisesModal: React.FC<FutureEnterprisesModalProps> = ({
                   </span>
 
                   <span className={`font-semibold ${hasStage && hasCapital ? 'text-emerald-400' : 'text-slate-500'}`}>
-                    {hasStage ? (hasCapital ? 'Pronto para Fundar' : 'Capital Insuficiente') : 'Aguardando Reforma'}
+                    {hasStage ? (hasCapital ? 'Pronto para Operar' : 'Capital Insuficiente') : 'Aguardando Reforma'}
                   </span>
                 </div>
               </div>

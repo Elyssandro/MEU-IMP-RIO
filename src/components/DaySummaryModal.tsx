@@ -83,7 +83,7 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
               ) : (
                 <TrendingDown className="w-4 h-4 text-red-400" />
               )}
-              {isPositive ? 'Rendimento do Trabalho' : 'Investimento na Reforma'}
+              {isPositive ? 'Rendimento da Atividade' : 'Custo da Operação / Reforma'}
             </span>
 
             <span
@@ -95,6 +95,33 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
               R$ {summary.financialChange.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
             </span>
           </div>
+
+          {summary.loanDeduction && summary.loanDeduction > 0 && (
+            <div className="flex items-center justify-between text-xs text-red-400">
+              <span>Parcela de Empréstimo Automática</span>
+              <span className="font-mono-numbers font-bold">
+                -R$ {summary.loanDeduction.toFixed(2)}
+              </span>
+            </div>
+          )}
+
+          {summary.utilityDeduction && summary.utilityDeduction > 0 && (
+            <div className="flex items-center justify-between text-xs text-amber-400">
+              <span>Custos Operacionais & Energia</span>
+              <span className="font-mono-numbers font-bold">
+                -R$ {summary.utilityDeduction.toFixed(2)}
+              </span>
+            </div>
+          )}
+
+          {summary.reputationChange && summary.reputationChange !== 0 && (
+            <div className="flex items-center justify-between text-xs text-sky-400 pt-1 border-t border-slate-900">
+              <span>Reputação Empresarial</span>
+              <span className="font-mono-numbers font-bold">
+                {summary.reputationChange > 0 ? `+${summary.reputationChange}` : summary.reputationChange} pts
+              </span>
+            </div>
+          )}
 
           <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-sm">
             <span className="font-bold text-white flex items-center gap-1.5">

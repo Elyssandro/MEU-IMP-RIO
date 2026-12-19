@@ -5,7 +5,7 @@
 
 import React from 'react';
 import { GameSaveData } from '../types/game';
-import { PROPERTY_STAGES } from '../game/constants';
+import { PROPERTY_STAGES, ENTERPRISES, BUSINESS_LEVELS } from '../game/constants';
 import {
   ZoomIn,
   ZoomOut,
@@ -16,6 +16,9 @@ import {
   Store,
   HelpCircle,
   Home,
+  Layers,
+  Compass,
+  Eye,
 } from 'lucide-react';
 import { sound } from '../services/audio';
 
@@ -23,11 +26,13 @@ interface HUDProps {
   gameData: GameSaveData;
   onOpenDailyPlanner: () => void;
   onOpenEnterprises: () => void;
+  onOpenUpgrades?: () => void;
   onOpenHelp: () => void;
   onReturnToMenu: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onCenterCamera: () => void;
+  onSetCameraPreset?: (preset: 'isometric' | 'front' | 'top') => void;
   soundEnabled: boolean;
   onToggleSound: () => void;
 }
@@ -36,11 +41,13 @@ export const HUD: React.FC<HUDProps> = ({
   gameData,
   onOpenDailyPlanner,
   onOpenEnterprises,
+  onOpenUpgrades,
   onOpenHelp,
   onReturnToMenu,
   onZoomIn,
   onZoomOut,
   onCenterCamera,
+  onSetCameraPreset,
   soundEnabled,
   onToggleSound,
 }) => {
@@ -69,7 +76,7 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
 
         {/* Zona 2: Métricas e Links de Status em linha única */}
-        <nav className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-300">
+        <nav className="hidden md:flex items-center gap-5 text-xs font-medium text-slate-300">
           {/* Saldo Financeiro em Destaque */}
           <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
             <span className="text-slate-400">Saldo:</span>
@@ -82,9 +89,29 @@ export const HUD: React.FC<HUDProps> = ({
 
           {/* Calendário */}
           <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
-            <span className="text-slate-400">Calendário:</span>
+            <span className="text-slate-400">Dia:</span>
             <span className="font-semibold text-slate-200">
-              Dia {gameData.day} (Mês {gameData.month})
+              {gameData.day} (Mês {gameData.month})
+            </span>
+          </div>
+
+          <span className="text-slate-700" aria-hidden="true">·</span>
+
+          {/* Empreendimento Escolhido */}
+          <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
+            <span className="text-slate-400">Ramo:</span>
+            <span className="font-bold text-emerald-300">
+              {ENTERPRISES[gameData.chosenEnterpriseId]?.name || 'Empresa'}
+            </span>
+          </div>
+
+          <span className="text-slate-700" aria-hidden="true">·</span>
+
+          {/* Reputação */}
+          <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
+            <span className="text-slate-400">Reputação:</span>
+            <span className="font-semibold text-amber-300 font-mono-numbers">
+              {gameData.reputation ?? 50}/100
             </span>
           </div>
 
@@ -101,23 +128,29 @@ export const HUD: React.FC<HUDProps> = ({
             </span>
           </div>
 
+          {/* Nível do Negócio */}
           <span className="text-slate-700" aria-hidden="true">·</span>
+          <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
+            <span className="text-slate-400">Nível:</span>
+            <span className="font-semibold text-emerald-300">
+              Nv. {gameData.businessLevel || 1} ({BUSINESS_LEVELS[gameData.businessLevel || 1]?.title || 'Iniciante'})
+            </span>
+          </div>
 
-          {/* Link para Futuros Empreendimentos */}
-          <button
-            onClick={() => {
-              sound.playClick();
-              onOpenEnterprises();
-            }}
-            className="flex items-center gap-1 text-slate-400 hover:text-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Store className="w-3.5 h-3.5" />
-            <span>Futuros Negócios</span>
-          </button>
+          {/* Empréstimos Ativos (se houver) */}
+          {gameData.loans && gameData.loans.length > 0 && (
+            <>
+              <span className="text-slate-700" aria-hidden="true">·</span>
+              <div className="flex items-center gap-1 text-red-400 font-mono-numbers whitespace-nowrap shrink-0">
+                <span>Dívida:</span>
+                <span>-R$ {gameData.loans.reduce((acc, l) => acc + l.dailyInstallment, 0).toFixed(0)}/dia</span>
+              </div>
+            </>
+          )}
         </nav>
 
         {/* Zona 3: Ação Primária */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
           {/* Mobile display de saldo se tela for estreita */}
           <div className="md:hidden text-right pr-2">
             <span className="block text-[10px] text-slate-400 leading-none">Saldo</span>
@@ -125,6 +158,19 @@ export const HUD: React.FC<HUDProps> = ({
               R$ {gameData.money.toFixed(2)}
             </span>
           </div>
+
+          {onOpenUpgrades && (
+            <button
+              onClick={() => {
+                sound.playClick();
+                onOpenUpgrades();
+              }}
+              className="hidden sm:flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-sky-300 bg-sky-950/60 hover:bg-sky-900/60 border border-sky-700/60 rounded-lg shadow-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Layers className="w-4 h-4 text-sky-400" />
+              <span>Melhorias</span>
+            </button>
+          )}
 
           <button
             onClick={() => {
@@ -139,9 +185,48 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
       </header>
 
-      {/* Controles Flutuantes da Câmera & Sistema */}
+      {/* Controles Flutuantes da Câmera & Sistema 3D */}
       <aside className="absolute right-4 bottom-6 z-20 flex flex-col gap-2">
-        <div className="flex flex-col bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-lg shadow-lg overflow-hidden">
+        {/* Presets de Visualização 3D */}
+        {onSetCameraPreset && (
+          <div className="flex flex-col bg-slate-900/95 border border-slate-800 rounded-lg shadow-lg overflow-hidden text-[10px] font-bold">
+            <button
+              onClick={() => {
+                sound.playClick();
+                onSetCameraPreset('isometric');
+              }}
+              title="Câmera 3D Isométrica"
+              className="px-2.5 py-1.5 text-slate-300 hover:text-white hover:bg-slate-800 transition-colors text-left flex items-center gap-1.5 cursor-pointer"
+            >
+              <Compass className="w-3.5 h-3.5 text-sky-400" />
+              <span>3D Isométrica</span>
+            </button>
+            <button
+              onClick={() => {
+                sound.playClick();
+                onSetCameraPreset('front');
+              }}
+              title="Vista Frontal da Fachada"
+              className="px-2.5 py-1.5 text-slate-300 hover:text-white hover:bg-slate-800 transition-colors border-t border-slate-800 text-left flex items-center gap-1.5 cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Vista Fachada</span>
+            </button>
+            <button
+              onClick={() => {
+                sound.playClick();
+                onSetCameraPreset('top');
+              }}
+              title="Vista Aérea Top-Down"
+              className="px-2.5 py-1.5 text-slate-300 hover:text-white hover:bg-slate-800 transition-colors border-t border-slate-800 text-left flex items-center gap-1.5 cursor-pointer"
+            >
+              <Crosshair className="w-3.5 h-3.5 text-amber-400" />
+              <span>Vista Aérea</span>
+            </button>
+          </div>
+        )}
+
+        <div className="flex flex-col bg-slate-900/95 border border-slate-800 rounded-lg shadow-lg overflow-hidden">
           <button
             onClick={() => {
               sound.playClick();
@@ -176,7 +261,7 @@ export const HUD: React.FC<HUDProps> = ({
           </button>
         </div>
 
-        <div className="flex bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-lg shadow-lg overflow-hidden">
+        <div className="flex bg-slate-900/95 border border-slate-800 rounded-lg shadow-lg overflow-hidden">
           <button
             onClick={() => {
               sound.playClick();
@@ -201,13 +286,15 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
       </aside>
 
-      {/* Dica de Navegação no rodapé */}
-      <div className="absolute left-6 bottom-4 z-20 pointer-events-none hidden sm:flex items-center gap-2 text-[11px] text-slate-400 bg-slate-950/70 backdrop-blur-xs px-3 py-1.5 rounded-md border border-slate-800">
-        <span>Arraste o mapa para mover a câmera</span>
+      {/* Dica de Navegação 3D no rodapé */}
+      <div className="absolute left-6 bottom-4 z-20 pointer-events-none hidden sm:flex items-center gap-2 text-[11px] text-slate-400 bg-slate-950/80 px-3 py-1.5 rounded-md border border-slate-800">
+        <span>Girar 3D: Botão esquerdo</span>
         <span>·</span>
-        <span>Scroll para zoom</span>
+        <span>Mover: Botão direito ou WASD</span>
         <span>·</span>
-        <span>Clique no imóvel para abrir o planejamento</span>
+        <span>Scroll: Zoom</span>
+        <span>·</span>
+        <span>Clique no imóvel para planejar</span>
       </div>
     </>
   );

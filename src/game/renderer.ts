@@ -38,6 +38,8 @@ export class CityRenderer {
 
   // Estado do jogo
   public completedActions: RestorationActionId[] = [];
+  public specializedActionsCompleted: string[] = [];
+  public chosenEnterpriseId: string = 'grafica';
   public currentStage: PropertyStageId = 1;
   public businessName: string = 'MEU IMPÉRIO';
   public day: number = 1;
@@ -694,34 +696,13 @@ export class CityRenderer {
       ctx.fillRect(doorX, p.y + p.height - wallThick + 2, doorWidth, wallThick - 4);
     }
 
-    // 9. MOBILIÁRIO OPERACIONAL (Se estiver operacional / Estágio 5)
-    if (hasFacade && hasPainted) {
-      // Balcão de atendimento em L
-      ctx.fillStyle = '#1e293b';
-      ctx.fillRect(intX + 40, intY + 70, 70, 22);
-      ctx.fillRect(intX + 40, intY + 92, 22, 45);
+    // 9. MOBILIÁRIO E EQUIPAMENTOS ESPECÍFICOS DO SEGMENTO
+    // Renderizado quando o imóvel atinge estágio operacional (5) ou quando a reforma especializada é concluída
+    const hasSpecialized = this.specializedActionsCompleted.length > 0;
+    const isOperational = hasFacade && hasPainted;
 
-      // Computador / Terminal de Vendas
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(intX + 60, intY + 72, 14, 10);
-
-      // Prateleiras de estoque nos fundos
-      ctx.fillStyle = '#475569';
-      ctx.fillRect(intX + 160, intY + 8, 110, 14);
-      ctx.fillStyle = '#f59e0b';
-      for (let i = 0; i < 5; i++) {
-        ctx.fillRect(intX + 165 + i * 20, intY + 10, 14, 10);
-      }
-
-      // Planta decorativa moderna no vaso
-      ctx.fillStyle = '#d97706';
-      ctx.beginPath();
-      ctx.arc(intX + 25, intY + intH - 25, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#16a34a';
-      ctx.beginPath();
-      ctx.arc(intX + 25, intY + intH - 25, 6, 0, Math.PI * 2);
-      ctx.fill();
+    if (hasSpecialized || isOperational) {
+      this.renderEnterpriseSpecificInterior(ctx, intX, intY, intW, intH, this.chosenEnterpriseId);
     }
 
     // 10. FACHADA E LETREIRO (O grande momento da transformação!)
@@ -729,15 +710,31 @@ export class CityRenderer {
     const facadeY = p.y - 5;
 
     if (hasFacade) {
+      // Cores do letreiro temáticas conforme o segmento empresarial
+      const themeColors: Record<string, { border: string; glow: string; badge: string }> = {
+        grafica: { border: '#06b6d4', glow: '#22d3ee', badge: 'GRÁFICA & PERSONALIZADOS' },
+        assistencia: { border: '#3b82f6', glow: '#60a5fa', badge: 'ASSISTÊNCIA TÉCNICA' },
+        roupas: { border: '#ec4899', glow: '#f472b6', badge: 'BOUTIQUE & MODA' },
+        eletronicos: { border: '#8b5cf6', glow: '#a78bfa', badge: 'ELETRÔNICOS & TECH' },
+        padaria: { border: '#f59e0b', glow: '#fbbf24', badge: 'PADARIA & CONFEITARIA' },
+        oficina: { border: '#ef4444', glow: '#f87171', badge: 'OFICINA & MECÂNICA' },
+        estudio: { border: '#14b8a6', glow: '#2dd4bf', badge: 'ESTÚDIO FOTOGRÁFICO' },
+        brinquedos: { border: '#eab308', glow: '#fde047', badge: 'LOJA DE BRINQUEDOS' },
+        marcenaria: { border: '#d97706', glow: '#f59e0b', badge: 'MARCENARIA SOB MEDIDA' },
+        publicidade: { border: '#6366f1', glow: '#818cf8', badge: 'AGÊNCIA DE PUBLICIDADE' },
+      };
+
+      const theme = themeColors[this.chosenEnterpriseId] || { border: '#38bdf8', glow: '#38bdf8', badge: 'COMÉRCIO EM FUNCIONAMENTO' };
+
       // Marquise moderna com borda iluminada
       ctx.fillStyle = '#0f172a';
       ctx.fillRect(p.x, facadeY, p.width, facadeHeight);
-      ctx.strokeStyle = '#38bdf8';
+      ctx.strokeStyle = theme.border;
       ctx.lineWidth = 2;
       ctx.strokeRect(p.x, facadeY, p.width, facadeHeight);
 
       // Iluminação de LED neon superior
-      ctx.fillStyle = '#38bdf8';
+      ctx.fillStyle = theme.glow;
       ctx.fillRect(p.x + 10, facadeY + facadeHeight - 3, p.width - 20, 3);
 
       // Texto do Letreiro (Nome do Negócio)
@@ -745,12 +742,12 @@ export class CityRenderer {
       ctx.font = 'bold 15px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(this.businessName.toUpperCase(), p.x + p.width / 2, facadeY + facadeHeight / 2);
+      ctx.fillText(this.businessName.toUpperCase(), p.x + p.width / 2, facadeY + facadeHeight / 2 - 2);
 
-      // Estágio Operacional - Tag sutil
-      ctx.fillStyle = '#22c55e';
-      ctx.font = 'bold 9px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText('EM FUNCIONAMENTO', p.x + p.width / 2, facadeY + facadeHeight + 9);
+      // Segmento da Empresa - Tag no letreiro
+      ctx.fillStyle = theme.glow;
+      ctx.font = 'bold 8.5px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(theme.badge, p.x + p.width / 2, facadeY + facadeHeight + 9);
     } else {
       // Letreiro destruído, enferrujado e pichado
       ctx.fillStyle = '#52525b';
@@ -783,6 +780,251 @@ export class CityRenderer {
     ctx.fillText('📍 SEU IMÓVEL (CLIQUE PARA PLANEJAR O DIA)', p.x + p.width / 2, p.y - 20);
 
     ctx.restore();
+  }
+
+  private renderEnterpriseSpecificInterior(
+    ctx: CanvasRenderingContext2D,
+    intX: number,
+    intY: number,
+    intW: number,
+    intH: number,
+    enterpriseId: string
+  ) {
+    // 1. Balcão de atendimento e recepção básico
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(intX + 35, intY + 75, 65, 20);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(intX + 55, intY + 77, 12, 8); // Monitor / terminal
+
+    switch (enterpriseId) {
+      case 'grafica': {
+        // Plotter industrial de grande formato
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(intX + 130, intY + 25, 95, 30);
+        ctx.fillStyle = '#0284c7';
+        ctx.fillRect(intX + 135, intY + 28, 85, 8); // Bandeja de saída
+        // Bobinas de vinil coloridas (Ciano, Magenta, Amarelo)
+        ctx.fillStyle = '#06b6d4';
+        ctx.fillRect(intX + 240, intY + 20, 10, 35);
+        ctx.fillStyle = '#ec4899';
+        ctx.fillRect(intX + 255, intY + 20, 10, 35);
+        ctx.fillStyle = '#eab308';
+        ctx.fillRect(intX + 270, intY + 20, 10, 35);
+        // Bancada de corte e acabamento
+        ctx.fillStyle = '#15803d'; // Manta de corte verde
+        ctx.fillRect(intX + 130, intY + 70, 80, 45);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(intX + 130, intY + 70, 80, 45);
+        break;
+      }
+
+      case 'assistencia': {
+        // Bancada com manta ESD azul antiestática
+        ctx.fillStyle = '#1d4ed8';
+        ctx.fillRect(intX + 130, intY + 30, 110, 40);
+        // Microscópio estereoscópico
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.arc(intX + 160, intY + 50, 7, 0, Math.PI * 2);
+        ctx.fill();
+        // Gaveteiros de peças de reposição
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(intX + 250, intY + 15, 45, 55);
+        for (let r = 0; r < 4; r++) {
+          for (let c = 0; c < 2; c++) {
+            ctx.fillStyle = '#f59e0b';
+            ctx.fillRect(intX + 254 + c * 20, intY + 18 + r * 13, 16, 9);
+          }
+        }
+        // Luminária de bancada
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(intX + 195, intY + 45, 5, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+
+      case 'padaria': {
+        // Forno industrial de inox com visor quente
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(intX + 130, intY + 15, 65, 45);
+        ctx.fillStyle = '#f97316'; // Calor do forno
+        ctx.fillRect(intX + 140, intY + 25, 45, 25);
+        // Vitrine aquecida com pães e doces
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(intX + 120, intY + 80, 95, 30);
+        // Pães dourados na vitrine
+        ctx.fillStyle = '#b45309';
+        for (let i = 0; i < 4; i++) {
+          ctx.beginPath();
+          ctx.ellipse(intX + 132 + i * 20, intY + 95, 8, 4, 0.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Sacos de farinha no canto
+        ctx.fillStyle = '#fef3c7';
+        ctx.beginPath();
+        ctx.arc(intX + 250, intY + 35, 12, 0, Math.PI * 2);
+        ctx.arc(intX + 270, intY + 38, 10, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+
+      case 'roupas': {
+        // Provador com cortina
+        ctx.fillStyle = '#831843'; // Cortina veludo
+        ctx.fillRect(intX + 245, intY + 15, 40, 45);
+        // Araras com cabides e roupas coloridas
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(intX + 130, intY + 30);
+        ctx.lineTo(intX + 210, intY + 30);
+        ctx.moveTo(intX + 130, intY + 85);
+        ctx.lineTo(intX + 210, intY + 85);
+        ctx.stroke();
+        // Vestimentas penduradas
+        const colors = ['#ef4444', '#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6'];
+        colors.forEach((col, idx) => {
+          ctx.fillStyle = col;
+          ctx.fillRect(intX + 135 + idx * 12, intY + 33, 8, 18);
+          ctx.fillRect(intX + 135 + idx * 12, intY + 88, 8, 18);
+        });
+        // Manequim na vitrine
+        ctx.fillStyle = '#fbcfe8';
+        ctx.beginPath();
+        ctx.arc(intX + 25, intY + intH - 30, 6, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+
+      case 'eletronicos': {
+        // Vitrine iluminada em torre de vidro
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.4)';
+        ctx.fillRect(intX + 130, intY + 25, 90, 35);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.strokeRect(intX + 130, intY + 25, 90, 35);
+        // Gadgets em exposição
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(intX + 140, intY + 32, 14, 20); // Celular demo
+        ctx.fillRect(intX + 165, intY + 32, 14, 20);
+        ctx.fillStyle = '#6366f1';
+        ctx.beginPath();
+        ctx.arc(intX + 200, intY + 42, 8, 0, Math.PI * 2); // Fone
+        ctx.fill();
+        // Painel canaletado na parede
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(intX + 235, intY + 15, 55, 60);
+        for (let i = 0; i < 4; i++) {
+          ctx.fillStyle = '#10b981';
+          ctx.fillRect(intX + 242 + (i % 2) * 22, intY + 25 + Math.floor(i / 2) * 22, 14, 14);
+        }
+        break;
+      }
+
+      case 'oficina': {
+        // Elevador automotivo e veículo
+        ctx.fillStyle = '#eab308'; // Colunas do elevador amarelas
+        ctx.fillRect(intX + 135, intY + 25, 10, 60);
+        ctx.fillRect(intX + 215, intY + 25, 10, 60);
+        // Chassi do carro em manutenção
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(intX + 150, intY + 35, 60, 40);
+        // Carrinho vermelho de ferramentas de mecânico
+        ctx.fillStyle = '#b91c1c';
+        ctx.fillRect(intX + 245, intY + 45, 25, 30);
+        // Tambores de óleo
+        ctx.fillStyle = '#0284c7';
+        ctx.beginPath();
+        ctx.arc(intX + 250, intY + 22, 9, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+
+      case 'estudio': {
+        // Fundo infinito cinza
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(intX + 130, intY + 15, 80, 50);
+        // Tripé com Softbox iluminado
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(intX + 225, intY + 25, 18, 22);
+        // Câmera no tripé
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.arc(intX + 170, intY + 80, 6, 0, Math.PI * 2);
+        ctx.fill();
+        // Mesa de edição com monitores duplos
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(intX + 240, intY + 65, 45, 30);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(intX + 245, intY + 68, 15, 10);
+        ctx.fillRect(intX + 265, intY + 68, 15, 10);
+        break;
+      }
+
+      case 'brinquedos': {
+        // Estantes coloridas em nichos
+        const toyColors = ['#f43f5e', '#3b82f6', '#10b981', '#f59e0b'];
+        for (let i = 0; i < 4; i++) {
+          ctx.fillStyle = toyColors[i];
+          ctx.fillRect(intX + 130 + i * 22, intY + 20, 18, 25);
+        }
+        // Tapete lúdico infantil
+        ctx.fillStyle = '#67e8f9';
+        ctx.fillRect(intX + 140, intY + 60, 65, 40);
+        // Ursinho / Robô grande
+        ctx.fillStyle = '#d97706';
+        ctx.beginPath();
+        ctx.arc(intX + 245, intY + 35, 12, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+
+      case 'marcenaria': {
+        // Bancada maciça de marceneiro com morsa
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(intX + 130, intY + 30, 80, 35);
+        // Morsa de ferro
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(intX + 125, intY + 40, 8, 14);
+        // Serra esquadrejadeira com lâmina metálica
+        ctx.fillStyle = '#eab308';
+        ctx.fillRect(intX + 225, intY + 25, 35, 30);
+        ctx.fillStyle = '#cbd5e1';
+        ctx.beginPath();
+        ctx.arc(intX + 242, intY + 40, 8, 0, Math.PI * 2);
+        ctx.fill();
+        // Pilha de pranchas de madeira
+        ctx.fillStyle = '#b45309';
+        ctx.fillRect(intX + 130, intY + 75, 70, 10);
+        ctx.fillRect(intX + 135, intY + 87, 65, 10);
+        break;
+      }
+
+      case 'publicidade': {
+        // Mesa de reuniões de design moderno
+        ctx.fillStyle = '#334155';
+        ctx.beginPath();
+        ctx.ellipse(intX + 180, intY + 50, 45, 25, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Cadeiras ao redor
+        ctx.fillStyle = '#64748b';
+        ctx.beginPath();
+        ctx.arc(intX + 180, intY + 18, 6, 0, Math.PI * 2);
+        ctx.arc(intX + 180, intY + 82, 6, 0, Math.PI * 2);
+        ctx.arc(intX + 128, intY + 50, 6, 0, Math.PI * 2);
+        ctx.arc(intX + 232, intY + 50, 6, 0, Math.PI * 2);
+        ctx.fill();
+        // Grande TV de apresentação na parede norte mostrando métricas
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(intX + 245, intY + 10, 40, 24);
+        ctx.fillStyle = '#10b981';
+        ctx.fillRect(intX + 250, intY + 24, 6, 8);
+        ctx.fillRect(intX + 260, intY + 18, 6, 14);
+        ctx.fillRect(intX + 270, intY + 14, 6, 18);
+        break;
+      }
+    }
   }
 
   private renderUrbanProps(ctx: CanvasRenderingContext2D) {

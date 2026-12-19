@@ -10,7 +10,7 @@ import { Play, RotateCcw, Info, Trash2, Building2, Wallet, Calendar, CheckCircle
 import { PROPERTY_STAGES } from '../game/constants';
 
 interface TitleScreenProps {
-  onStartNewGame: (playerName: string, businessName: string) => void;
+  onStartNewGame: () => void;
   onContinueGame: () => void;
   savedGame: GameSaveData | null;
   onDeleteSave: () => void;
@@ -22,16 +22,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   savedGame,
   onDeleteSave,
 }) => {
-  const [showNewGameModal, setShowNewGameModal] = useState(false);
   const [showAboutModal, setShowAboutModal] = useState(false);
-  const [playerName, setPlayerName] = useState('Carlos Silva');
-  const [businessName, setBusinessName] = useState('Império Central');
-
-  const handleStartSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    sound.playClick();
-    onStartNewGame(playerName.trim() || 'Empreendedor', businessName.trim() || 'Meu Negócio');
-  };
 
   return (
     <div className="relative w-full h-full flex flex-col items-center justify-center bg-slate-950 text-slate-100 p-6 overflow-hidden">
@@ -114,7 +105,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <button
             onClick={() => {
               sound.playClick();
-              setShowNewGameModal(true);
+              onStartNewGame();
             }}
             className={`w-full py-3.5 px-6 font-bold rounded-lg transition-all flex items-center justify-center gap-2 cursor-pointer ${
               savedGame
@@ -123,7 +114,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             }`}
           >
             <Play className="w-4 h-4 fill-current" />
-            <span>Novo Jogo</span>
+            <span>Novo Jogo (Escolher Negócio)</span>
           </button>
 
           <div className="flex items-center gap-3">
@@ -155,80 +146,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </div>
         </div>
       </div>
-
-      {/* Modal de Criação de Novo Jogo */}
-      {showNewGameModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-2xl">
-            <h2 className="text-xl font-bold text-white mb-2">Fundação do Seu Império</h2>
-            <p className="text-xs text-slate-400 mb-5">
-              Defina seu nome e o nome da sua empresa. Você começará com R$ 500 e um imóvel em ruínas.
-            </p>
-
-            <form onSubmit={handleStartSubmit} className="flex flex-col gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Nome do Empreendedor
-                </label>
-                <input
-                  type="text"
-                  required
-                  maxLength={24}
-                  value={playerName}
-                  onChange={(e) => setPlayerName(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white text-sm focus:outline-hidden focus:border-emerald-500"
-                  placeholder="Ex: Carlos Silva"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Nome do Negócio / Letreiro
-                </label>
-                <input
-                  type="text"
-                  required
-                  maxLength={24}
-                  value={businessName}
-                  onChange={(e) => setBusinessName(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white text-sm focus:outline-hidden focus:border-emerald-500"
-                  placeholder="Ex: Império Central"
-                />
-                <p className="text-[11px] text-slate-500 mt-1">
-                  Este nome aparecerá gravado no letreiro frontal quando o imóvel for restaurado.
-                </p>
-              </div>
-
-              <div className="p-3 bg-slate-950/70 rounded-lg border border-slate-800 text-xs text-slate-400 flex items-center gap-3">
-                <Wallet className="w-4 h-4 text-emerald-400 shrink-0" />
-                <div>
-                  <span className="text-slate-200 font-semibold">Capital Inicial:</span> R$ 500,00
-                  <span className="block text-[11px] text-slate-500">1 ação principal disponível por dia.</span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3 mt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    sound.playClick();
-                    setShowNewGameModal(false);
-                  }}
-                  className="flex-1 py-2 px-4 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium rounded-lg cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 py-2 px-4 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg cursor-pointer transition-colors"
-                >
-                  Iniciar Empreitada
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
       {/* Modal Sobre o Projeto */}
       {showAboutModal && (

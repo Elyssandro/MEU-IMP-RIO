@@ -32,7 +32,122 @@ export interface RestorationAction {
   prerequisites: RestorationActionId[];
   targetStage: PropertyStageId;
   visualEffectDescription: string;
-  progressContribution: number; // Porcentagem que adiciona
+  progressContribution: number;
+}
+
+export type EnterpriseId =
+  | 'grafica'
+  | 'assistencia'
+  | 'roupas'
+  | 'eletronicos'
+  | 'padaria'
+  | 'oficina'
+  | 'estudio'
+  | 'brinquedos'
+  | 'marcenaria'
+  | 'publicidade';
+
+export interface SpecializedRenovation {
+  id: string;
+  name: string;
+  cost: number;
+  description: string;
+  visualEffectDescription: string;
+  prerequisiteActionId: RestorationActionId;
+}
+
+export interface EnterpriseDefinition {
+  id: EnterpriseId;
+  name: string;
+  category: string;
+  description: string;
+  iconName: string;
+  difficulty: 'Fácil' | 'Médio' | 'Difícil' | 'Desafiador';
+  difficultyStars: number;
+  estimatedInvestment: number;
+  revenuePotential: 'Moderado' | 'Alto' | 'Muito Alto' | 'Massivo';
+  targetAudience: string;
+  keyEquipments: string[];
+  neededMaterials: string[];
+  coreProcessSteps: string[];
+  specializedRenovation: SpecializedRenovation;
+  operationalMechanic: {
+    operationName: string;
+    operationActionLabel: string;
+    description: string;
+    costPerCycle: number;
+    baseRevenueMin: number;
+    baseRevenueMax: number;
+    materialsUsedText: string;
+    metricLabel: string;
+    narrativeSuccess: string;
+  };
+}
+
+export type BusinessUpgradeCategory =
+  | 'Equipamentos'
+  | 'Estrutura'
+  | 'Produção'
+  | 'Atendimento'
+  | 'Marketing'
+  | 'Funcionários'
+  | 'Tecnologia'
+  | 'Expansão';
+
+export interface BusinessUpgrade {
+  id: string;
+  name: string;
+  category: BusinessUpgradeCategory;
+  description: string;
+  cost: number;
+  minBusinessLevel: number;
+  prerequisites: string[];
+  benefits: string;
+  qualityBonus: number; // Ex: +10% de precisão nos minigames
+  dailyCost: number; // Ex: R$ 35/dia para salário de atendente
+  customerDemandBonus: number; // Ex: +20% no valor dos pedidos recebidos
+  applicableEnterprises?: EnterpriseId[];
+}
+
+export interface BusinessLevelInfo {
+  level: 1 | 2 | 3 | 4 | 5;
+  title: string;
+  description: string;
+  requiredUpgradesCount: number;
+  requiredOrdersCount: number;
+  requiredReputation: number;
+  upgradeCost: number;
+  maxDailyOrders: number;
+}
+
+export interface CustomerOrder {
+  id: string;
+  customerName: string;
+  customerType: 'Estudante' | 'Comerciante' | 'Empresário' | 'Família' | 'Corporativo';
+  title: string;
+  description: string;
+  budget: number; // Payout em R$
+  suppliesCost: number; // Custo de materiais
+  tolerance: 'Tolerante' | 'Padrão' | 'Exigente';
+  minScoreForSuccess: number;
+  tipMax: number;
+  repGainOnSuccess: number;
+  repLossOnFailure: number;
+  enterpriseId: EnterpriseId;
+}
+
+export type MinigameBand = 'ruim' | 'bom' | 'excelente';
+
+export interface MinigameResult {
+  score: number; // 0 a 100
+  band: MinigameBand;
+  grossRevenue: number;
+  netProfit: number;
+  tipAmount: number;
+  suppliesCost: number;
+  wasteCost: number;
+  reputationChange: number;
+  feedbackMessage: string;
 }
 
 export interface TemporaryJob {
@@ -50,31 +165,84 @@ export interface TemporaryJob {
 
 export interface DayHistoryEntry {
   day: number;
-  actionType: 'reforma' | 'trabalho' | 'descanso';
+  actionType: 'reforma' | 'trabalho' | 'empresa' | 'reforma_especial' | 'pedido_minigame' | 'descanso';
   title: string;
   description: string;
   financialChange: number;
+  loanDeduction?: number;
+  utilityDeduction?: number;
+  wagesDeduction?: number;
   resultingBalance: number;
+  reputationChange?: number;
   stageReached?: PropertyStageInfo;
+  minigameScore?: number;
+  minigameBand?: MinigameBand;
+}
+
+export interface LoanPlan {
+  id: string;
+  title: string;
+  lender: string;
+  amount: number;
+  totalInstallments: number;
+  dailyInstallment: number;
+  totalRepayment: number;
+  requirementsText: string;
+  minReputation: number;
+}
+
+export interface ActiveLoan {
+  id: string;
+  title: string;
+  originalAmount: number;
+  remainingAmount: number;
+  dailyInstallment: number;
+  installmentsRemaining: number;
+  totalPaid: number;
+}
+
+export interface GameObjective {
+  id: string;
+  title: string;
+  description: string;
+  rewardMoney: number;
+  rewardReputation: number;
+  category: 'Início' | 'Infraestrutura' | 'Negócio' | 'Financeiro';
 }
 
 export interface GameSaveData {
   version: string;
   playerName: string;
   businessName: string;
+  chosenEnterpriseId: EnterpriseId;
   money: number;
+  reputation: number; // 0 a 100
   day: number;
   month: number;
   year: number;
   currentStageId: PropertyStageId;
   completedActions: RestorationActionId[];
+  specializedActionsCompleted: string[];
+  loans: ActiveLoan[];
+  claimedObjectiveIds: string[];
+  businessLevel: 1 | 2 | 3 | 4 | 5;
+  purchasedUpgrades: string[];
+  activeOrders: CustomerOrder[];
   history: DayHistoryEntry[];
   lastSavedAt: string;
   stats: {
     totalEarnedFromJobs: number;
+    totalEarnedFromBusiness: number;
     totalSpentOnRenovation: number;
+    totalSpentOnSupplies: number;
+    totalSpentOnUpgrades: number;
+    totalSpentOnWages: number;
+    totalLoansTaken: number;
     daysWorked: number;
     renovationDays: number;
+    businessCyclesRun: number;
+    customersServed: number;
+    perfectMinigamesCount: number;
   };
 }
 
@@ -82,16 +250,4 @@ export interface CameraState {
   x: number;
   y: number;
   zoom: number;
-}
-
-export interface FutureEnterprise {
-  id: string;
-  name: string;
-  category: string;
-  description: string;
-  estimatedInvestment: number;
-  minStageRequired: PropertyStageId;
-  revenuePotential: 'Baixo' | 'Médio' | 'Alto' | 'Muito Alto';
-  complexity: 'Iniciante' | 'Intermediário' | 'Avançado';
-  keyEquipment: string[];
 }
