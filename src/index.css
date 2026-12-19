@@ -5,9 +5,31 @@
   body {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   }
-  
+
   .font-mono-numbers {
     font-family: 'JetBrains Mono', monospace;
     font-variant-numeric: tabular-nums;
+  }
+
+  html.text-scale-large {
+    font-size: 18px;
+  }
+
+  html.high-contrast body {
+    background-color: #020617;
+    color: #ffffff;
+  }
+
+  html.high-contrast button,
+  html.high-contrast input {
+    outline-offset: 2px;
+  }
+
+  html.reduce-motion *,
+  html.reduce-motion *::before,
+  html.reduce-motion *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

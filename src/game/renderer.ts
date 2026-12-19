@@ -4,6 +4,12 @@
  */
 
 import { RestorationActionId, PropertyStageId } from '../types/game';
+import {
+  CameraPreset,
+  ConcreteGraphicsQuality,
+  ISceneRenderer,
+  RendererSyncState,
+} from '../types/graphics';
 
 interface Car {
   x: number;
@@ -25,10 +31,14 @@ interface Pedestrian {
   hatColor: string;
 }
 
-export class CityRenderer {
+export class CityRenderer implements ISceneRenderer {
+  public readonly mode = '2d' as const;
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private animationFrameId: number | null = null;
+  private pixelRatio: number = 1;
+  private cssWidth: number = 800;
+  private cssHeight: number = 600;
 
   // Câmera
   public cameraX: number = 0;
@@ -139,11 +149,56 @@ export class CityRenderer {
     ];
   }
 
+  public syncGameState(state: RendererSyncState): void {
+    this.completedActions = state.completedActions;
+    this.specializedActionsCompleted = state.specializedActionsCompleted;
+    this.chosenEnterpriseId = state.chosenEnterpriseId;
+    this.currentStage = state.currentStage;
+    this.businessName = state.businessName;
+    this.day = state.day;
+  }
+
+  public setCameraPreset(preset: CameraPreset): void {
+    this.cameraX = this.propertyWorld.x + this.propertyWorld.width / 2;
+    this.cameraY = this.propertyWorld.y + this.propertyWorld.height / 2;
+    if (preset === 'front') {
+      this.targetZoom = 1.5;
+    } else if (preset === 'top') {
+      this.targetZoom = 0.85;
+    } else {
+      this.targetZoom = 1.15;
+    }
+  }
+
+  public setQuality(quality: ConcreteGraphicsQuality, _dynamicResolution: boolean): void {
+    const dpr = typeof window !== 'undefined' ? Math.max(1, window.devicePixelRatio || 1) : 1;
+    if (quality === 'low') {
+      this.pixelRatio = 1;
+    } else if (quality === 'medium') {
+      this.pixelRatio = Math.min(dpr, 1.5);
+    } else {
+      this.pixelRatio = Math.min(dpr, 2);
+    }
+    this.resize(this.cssWidth, this.cssHeight);
+  }
+
+  public resize(width: number, height: number): void {
+    if (width <= 0 || height <= 0) return;
+    this.cssWidth = width;
+    this.cssHeight = height;
+    const targetW = Math.max(1, Math.round(width * this.pixelRatio));
+    const targetH = Math.max(1, Math.round(height * this.pixelRatio));
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
+    }
+  }
+
   public start() {
     if (this.animationFrameId !== null) return;
     this.lastTime = performance.now();
     const loop = (currentTime: number) => {
-      const delta = (currentTime - this.lastTime) / 1000;
+      const delta = Math.min(0.1, (currentTime - this.lastTime) / 1000);
       this.lastTime = currentTime;
       this.update(delta);
       this.render();
@@ -157,6 +212,10 @@ export class CityRenderer {
       cancelAnimationFrame(this.animationFrameId);
       this.animationFrameId = null;
     }
+  }
+
+  public dispose() {
+    this.stop();
   }
 
   private update(delta: number) {
@@ -193,16 +252,18 @@ export class CityRenderer {
   }
 
   private render() {
-    const { width, height } = this.canvas;
-    const ctx = this.ctx;
-
-    // Redimensionar resolução lógica se necessário
-    if (this.canvas.width !== this.canvas.clientWidth || this.canvas.height !== this.canvas.clientHeight) {
-      this.canvas.width = this.canvas.clientWidth;
-      this.canvas.height = this.canvas.clientHeight;
+    const clientW = this.canvas.clientWidth || this.cssWidth;
+    const clientH = this.canvas.clientHeight || this.cssHeight;
+    if (clientW > 0 && clientH > 0 && (clientW !== this.cssWidth || clientH !== this.cssHeight)) {
+      this.resize(clientW, clientH);
     }
 
+    const width = this.cssWidth;
+    const height = this.cssHeight;
+    const ctx = this.ctx;
+
     ctx.save();
+    ctx.setTransform(this.pixelRatio, 0, 0, this.pixelRatio, 0, 0);
     // Limpar fundo urbano neutro
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(0, 0, width, height);

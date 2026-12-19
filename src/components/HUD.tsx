@@ -13,26 +13,29 @@ import {
   Volume2,
   VolumeX,
   ClipboardList,
-  Store,
   HelpCircle,
   Home,
   Layers,
   Compass,
   Eye,
+  Sliders,
 } from 'lucide-react';
 import { sound } from '../services/audio';
+import { CameraPreset, ResolvedRenderMode } from '../types/graphics';
 
 interface HUDProps {
   gameData: GameSaveData;
   onOpenDailyPlanner: () => void;
   onOpenEnterprises: () => void;
   onOpenUpgrades?: () => void;
+  onOpenSettings: () => void;
   onOpenHelp: () => void;
   onReturnToMenu: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onCenterCamera: () => void;
-  onSetCameraPreset?: (preset: 'isometric' | 'front' | 'top') => void;
+  onSetCameraPreset?: (preset: CameraPreset) => void;
+  activeRenderMode: ResolvedRenderMode;
   soundEnabled: boolean;
   onToggleSound: () => void;
 }
@@ -40,14 +43,15 @@ interface HUDProps {
 export const HUD: React.FC<HUDProps> = ({
   gameData,
   onOpenDailyPlanner,
-  onOpenEnterprises,
   onOpenUpgrades,
+  onOpenSettings,
   onOpenHelp,
   onReturnToMenu,
   onZoomIn,
   onZoomOut,
   onCenterCamera,
   onSetCameraPreset,
+  activeRenderMode,
   soundEnabled,
   onToggleSound,
 }) => {
@@ -57,7 +61,7 @@ export const HUD: React.FC<HUDProps> = ({
   return (
     <>
       {/* Top Bar seguindo o Top Bar Contract de 3 Zonas */}
-      <header className="absolute top-0 left-0 right-0 z-30 flex items-center justify-between gap-8 px-6 py-3.5 bg-slate-950/90 backdrop-blur-md border-b border-slate-800">
+      <header className="absolute top-0 left-0 right-0 z-30 flex items-center justify-between gap-4 md:gap-8 px-4 md:px-6 py-3 bg-slate-950/95 border-b border-slate-800">
         {/* Zona 1: Wordmark da marca */}
         <div className="flex items-center gap-3 shrink-0">
           <button
@@ -66,7 +70,8 @@ export const HUD: React.FC<HUDProps> = ({
               onReturnToMenu();
             }}
             title="Menu Principal"
-            className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
+            aria-label="Voltar ao menu principal"
+            className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
           >
             <Home className="w-4 h-4" />
           </button>
@@ -268,6 +273,7 @@ export const HUD: React.FC<HUDProps> = ({
               onToggleSound();
             }}
             title={soundEnabled ? 'Desativar Som' : 'Ativar Som'}
+            aria-label={soundEnabled ? 'Desativar Som' : 'Ativar Som'}
             className="p-2.5 text-slate-400 hover:text-white hover:bg-slate-800 transition-colors flex-1 flex items-center justify-center cursor-pointer"
           >
             {soundEnabled ? <Volume2 className="w-4 h-4 text-emerald-400" /> : <VolumeX className="w-4 h-4 text-slate-500" />}
@@ -276,9 +282,22 @@ export const HUD: React.FC<HUDProps> = ({
           <button
             onClick={() => {
               sound.playClick();
+              onOpenSettings();
+            }}
+            title="Configurações, Gráficos e Backup"
+            aria-label="Abrir configurações gráficas e backup"
+            className="p-2.5 text-slate-400 hover:text-white hover:bg-slate-800 transition-colors border-l border-slate-800 flex-1 flex items-center justify-center cursor-pointer"
+          >
+            <Sliders className="w-4 h-4 text-sky-400" />
+          </button>
+
+          <button
+            onClick={() => {
+              sound.playClick();
               onOpenHelp();
             }}
             title="Ajuda e Instruções"
+            aria-label="Abrir ajuda e instruções"
             className="p-2.5 text-slate-400 hover:text-white hover:bg-slate-800 transition-colors border-l border-slate-800 flex-1 flex items-center justify-center cursor-pointer"
           >
             <HelpCircle className="w-4 h-4" />
@@ -286,15 +305,31 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
       </aside>
 
-      {/* Dica de Navegação 3D no rodapé */}
-      <div className="absolute left-6 bottom-4 z-20 pointer-events-none hidden sm:flex items-center gap-2 text-[11px] text-slate-400 bg-slate-950/80 px-3 py-1.5 rounded-md border border-slate-800">
-        <span>Girar 3D: Botão esquerdo</span>
-        <span>·</span>
-        <span>Mover: Botão direito ou WASD</span>
-        <span>·</span>
-        <span>Scroll: Zoom</span>
-        <span>·</span>
-        <span>Clique no imóvel para planejar</span>
+      {/* Dica de Navegação no rodapé */}
+      <div className="absolute left-6 bottom-4 z-20 pointer-events-none hidden sm:flex items-center gap-2 text-[11px] text-slate-400 bg-slate-950/90 px-3 py-1.5 rounded-md border border-slate-800">
+        {activeRenderMode === '3d' ? (
+          <>
+            <span>Modo 3D</span>
+            <span aria-hidden="true">·</span>
+            <span>Girar: Botão esquerdo</span>
+            <span aria-hidden="true">·</span>
+            <span>Mover: Botão direito ou WASD</span>
+            <span aria-hidden="true">·</span>
+            <span>Zoom: Scroll</span>
+            <span aria-hidden="true">·</span>
+            <span>Clique no imóvel para planejar</span>
+          </>
+        ) : (
+          <>
+            <span>Modo 2D Compatível</span>
+            <span aria-hidden="true">·</span>
+            <span>Arraste ou WASD para mover</span>
+            <span aria-hidden="true">·</span>
+            <span>Scroll ou pinça para zoom</span>
+            <span aria-hidden="true">·</span>
+            <span>Clique no imóvel para planejar</span>
+          </>
+        )}
       </div>
     </>
   );

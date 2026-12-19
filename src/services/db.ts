@@ -3,124 +3,355 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { GameSaveData } from '../types/game';
+import Dexie, { type EntityTable } from 'dexie';
+import { EnterpriseId, GameSaveData, PropertyStageId } from '../types/game';
+import {
+  CURRENT_SAVE_VERSION,
+  SaveBackupEnvelopeSchema,
+  migrateAndValidateSave,
+} from './saveSchema';
 
-const DB_NAME = 'MeuImperioDB';
-const DB_VERSION = 1;
-const STORE_NAME = 'save_slots';
-const PRIMARY_KEY = 'main_save';
-const LOCAL_STORAGE_KEY = 'meu_imperio_save_backup';
+export type SaveSlotId = 'slot_1' | 'slot_2' | 'slot_3';
+export const SAVE_SLOT_IDS: SaveSlotId[] = ['slot_1', 'slot_2', 'slot_3'];
 
-function openIndexedDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (!('indexedDB' in window)) {
-      return reject(new Error('IndexedDB não suportado neste navegador'));
-    }
-
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-
-    request.onupgradeneeded = (event) => {
-      const db = (event.target as IDBOpenDBRequest).result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-      }
-    };
-
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
+export interface SaveSlotRecord {
+  slotId: SaveSlotId;
+  businessName: string;
+  playerName: string;
+  chosenEnterpriseId: EnterpriseId;
+  day: number;
+  money: number;
+  currentStageId: PropertyStageId;
+  businessLevel: 1 | 2 | 3 | 4 | 5;
+  completedActionsCount: number;
+  updatedAt: string;
+  schemaVersion: number;
+  data: GameSaveData;
 }
 
-export async function saveGame(saveData: GameSaveData): Promise<void> {
-  const payload = {
-    id: PRIMARY_KEY,
-    ...saveData,
-    lastSavedAt: new Date().toISOString(),
-  };
+export interface SaveSlotSummary {
+  slotId: SaveSlotId;
+  businessName: string;
+  playerName: string;
+  chosenEnterpriseId: EnterpriseId;
+  day: number;
+  money: number;
+  currentStageId: PropertyStageId;
+  businessLevel: 1 | 2 | 3 | 4 | 5;
+  completedActionsCount: number;
+  updatedAt: string;
+}
 
-  // Salvar no IndexedDB
-  try {
-    const db = await openIndexedDB();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      const putRequest = store.put(payload);
-      putRequest.onsuccess = () => resolve();
-      putRequest.onerror = () => reject(putRequest.error);
+const LEGACY_DB_NAME = 'MeuImperioDB';
+const LEGACY_STORE_NAME = 'save_slots';
+const LEGACY_PRIMARY_KEY = 'main_save';
+const LEGACY_LS_KEY = 'meu_imperio_save_backup';
+const LS_SLOT_PREFIX = 'meu_imperio_slot_backup_';
+const SCHEMA_VERSION = 3;
+
+class MeuImperioDexieDB extends Dexie {
+  slots!: EntityTable<SaveSlotRecord, 'slotId'>;
+
+  constructor(name = 'MeuImperioV2DB') {
+    super(name);
+    this.version(1).stores({
+      slots: 'slotId, updatedAt, businessName, day',
     });
-  } catch (err) {
-    console.warn('Falha ao gravar no IndexedDB, usando fallback:', err);
-  }
-
-  // Backup redundante no localStorage
-  try {
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(payload));
-  } catch (lsErr) {
-    console.warn('Falha ao sincronizar localStorage:', lsErr);
   }
 }
 
-export async function loadGame(): Promise<GameSaveData | null> {
-  // 1. Tentar ler do IndexedDB
+let dbInstance: MeuImperioDexieDB | null = null;
+let legacyMigrationChecked = false;
+
+function getDb(): MeuImperioDexieDB {
+  if (!dbInstance) {
+    dbInstance = new MeuImperioDexieDB();
+  }
+  return dbInstance;
+}
+
+/**
+ * Permite resetar a instância do banco em ambientes de teste automatizados.
+ */
+export function resetDbForTesting(customDbName?: string) {
+  if (dbInstance) {
+    dbInstance.close();
+  }
+  dbInstance = new MeuImperioDexieDB(customDbName ?? `MeuImperioTest_${Date.now()}`);
+  legacyMigrationChecked = true;
+}
+
+function buildRecord(slotId: SaveSlotId, validated: GameSaveData): SaveSlotRecord {
+  return {
+    slotId,
+    businessName: validated.businessName,
+    playerName: validated.playerName,
+    chosenEnterpriseId: validated.chosenEnterpriseId,
+    day: validated.day,
+    money: validated.money,
+    currentStageId: validated.currentStageId,
+    businessLevel: validated.businessLevel,
+    completedActionsCount: validated.completedActions.length,
+    updatedAt: validated.lastSavedAt,
+    schemaVersion: SCHEMA_VERSION,
+    data: validated,
+  };
+}
+
+function toSummary(rec: SaveSlotRecord): SaveSlotSummary {
+  return {
+    slotId: rec.slotId,
+    businessName: rec.businessName,
+    playerName: rec.playerName,
+    chosenEnterpriseId: rec.chosenEnterpriseId,
+    day: rec.day,
+    money: rec.money,
+    currentStageId: rec.currentStageId,
+    businessLevel: rec.businessLevel,
+    completedActionsCount: rec.completedActionsCount,
+    updatedAt: rec.updatedAt,
+  };
+}
+
+async function readLegacyIndexedDB(): Promise<unknown | null> {
+  if (typeof indexedDB === 'undefined') return null;
   try {
-    const db = await openIndexedDB();
-    const result = await new Promise<GameSaveData | null>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const store = tx.objectStore(STORE_NAME);
-      const getRequest = store.get(PRIMARY_KEY);
-      getRequest.onsuccess = () => {
-        if (getRequest.result) {
-          const { id, ...data } = getRequest.result;
-          resolve(data as GameSaveData);
-        } else {
+    return await new Promise<unknown | null>((resolve) => {
+      const openReq = indexedDB.open(LEGACY_DB_NAME, 1);
+      openReq.onupgradeneeded = () => {
+        // Não criar tabela vazia se o banco legado nunca existiu
+      };
+      openReq.onerror = () => resolve(null);
+      openReq.onsuccess = () => {
+        const legacyDb = openReq.result;
+        if (!legacyDb.objectStoreNames.contains(LEGACY_STORE_NAME)) {
+          legacyDb.close();
+          resolve(null);
+          return;
+        }
+        try {
+          const tx = legacyDb.transaction(LEGACY_STORE_NAME, 'readonly');
+          const store = tx.objectStore(LEGACY_STORE_NAME);
+          const getReq = store.get(LEGACY_PRIMARY_KEY);
+          getReq.onsuccess = () => {
+            const raw = getReq.result ?? null;
+            legacyDb.close();
+            resolve(raw);
+          };
+          getReq.onerror = () => {
+            legacyDb.close();
+            resolve(null);
+          };
+        } catch {
+          legacyDb.close();
           resolve(null);
         }
       };
-      getRequest.onerror = () => reject(getRequest.error);
     });
+  } catch {
+    return null;
+  }
+}
 
-    if (result) return result;
+function readLocalStorageSlot(slotId: SaveSlotId): unknown | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(`${LS_SLOT_PREFIX}${slotId}`);
+    if (raw) return JSON.parse(raw);
+    if (slotId === 'slot_1') {
+      const legacyRaw = localStorage.getItem(LEGACY_LS_KEY);
+      if (legacyRaw) return JSON.parse(legacyRaw);
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Migra automaticamente um save legado (v0.1/v0.2) para o slot_1 no Dexie
+ * sem apagar os dados originais até confirmação de gravação.
+ */
+async function ensureLegacyMigration(): Promise<void> {
+  if (legacyMigrationChecked) return;
+  legacyMigrationChecked = true;
+
+  try {
+    const db = getDb();
+    const existingCount = await db.slots.count();
+    if (existingCount > 0) return;
+
+    const legacyRaw = (await readLegacyIndexedDB()) ?? readLocalStorageSlot('slot_1');
+    if (!legacyRaw) return;
+
+    const cleaned = { ...(legacyRaw as Record<string, unknown>) };
+    delete cleaned.id;
+    const migrated = migrateAndValidateSave(cleaned);
+    await db.slots.put(buildRecord('slot_1', migrated));
   } catch (err) {
-    console.warn('Tentativa IndexedDB falhou, buscando localStorage:', err);
+    console.warn('Migração de save legado ignorada com segurança:', err);
+  }
+}
+
+export async function saveGame(
+  saveData: GameSaveData,
+  slotId: SaveSlotId = 'slot_1'
+): Promise<GameSaveData> {
+  const validated = migrateAndValidateSave({
+    ...saveData,
+    version: CURRENT_SAVE_VERSION,
+    lastSavedAt: new Date().toISOString(),
+  });
+
+  const record = buildRecord(slotId, validated);
+
+  try {
+    const db = getDb();
+    await db.slots.put(record);
+  } catch (err) {
+    console.warn('Falha ao gravar no IndexedDB (Dexie), usando fallback localStorage:', err);
   }
 
-  // 2. Fallback para localStorage
   try {
-    const local = localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (local) {
-      const parsed = JSON.parse(local);
-      const { id, ...data } = parsed;
-      return data as GameSaveData;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(`${LS_SLOT_PREFIX}${slotId}`, JSON.stringify(validated));
+      if (slotId === 'slot_1') {
+        localStorage.setItem(LEGACY_LS_KEY, JSON.stringify({ id: LEGACY_PRIMARY_KEY, ...validated }));
+      }
     }
-  } catch (e) {
-    console.error('Erro ao ler localStorage:', e);
+  } catch (lsErr) {
+    console.warn('Falha ao sincronizar backup localStorage:', lsErr);
+  }
+
+  return validated;
+}
+
+export async function loadGame(slotId: SaveSlotId = 'slot_1'): Promise<GameSaveData | null> {
+  await ensureLegacyMigration();
+
+  try {
+    const db = getDb();
+    const record = await db.slots.get(slotId);
+    if (record?.data) {
+      return migrateAndValidateSave(record.data);
+    }
+  } catch (err) {
+    console.warn('Leitura Dexie falhou, tentando fallback localStorage:', err);
+  }
+
+  const localRaw = readLocalStorageSlot(slotId);
+  if (localRaw) {
+    try {
+      const cleaned = { ...(localRaw as Record<string, unknown>) };
+      delete cleaned.id;
+      return migrateAndValidateSave(cleaned);
+    } catch {
+      return null;
+    }
   }
 
   return null;
 }
 
-export async function hasSavedGame(): Promise<boolean> {
-  const save = await loadGame();
+export async function listSaveSlots(): Promise<Record<SaveSlotId, SaveSlotSummary | null>> {
+  await ensureLegacyMigration();
+
+  const map: Record<SaveSlotId, SaveSlotSummary | null> = {
+    slot_1: null,
+    slot_2: null,
+    slot_3: null,
+  };
+
+  try {
+    const db = getDb();
+    const all = await db.slots.toArray();
+    for (const rec of all) {
+      if (rec.slotId in map) {
+        map[rec.slotId] = toSummary(rec);
+      }
+    }
+  } catch {
+    // Fallback por slot via localStorage
+    for (const slotId of SAVE_SLOT_IDS) {
+      const loaded = await loadGame(slotId);
+      if (loaded) {
+        map[slotId] = toSummary(buildRecord(slotId, loaded));
+      }
+    }
+  }
+
+  return map;
+}
+
+export async function hasSavedGame(slotId: SaveSlotId = 'slot_1'): Promise<boolean> {
+  const save = await loadGame(slotId);
   return save !== null;
 }
 
-export async function deleteSave(): Promise<void> {
+export async function deleteSave(slotId: SaveSlotId = 'slot_1'): Promise<void> {
   try {
-    const db = await openIndexedDB();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.delete(PRIMARY_KEY);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    });
-  } catch (e) {
-    console.warn('Erro ao deletar IndexedDB:', e);
+    const db = getDb();
+    await db.slots.delete(slotId);
+  } catch (err) {
+    console.warn('Erro ao deletar slot no Dexie:', err);
   }
 
   try {
-    localStorage.removeItem(LOCAL_STORAGE_KEY);
-  } catch (e) {
-    console.warn('Erro ao limpar localStorage:', e);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(`${LS_SLOT_PREFIX}${slotId}`);
+      if (slotId === 'slot_1') {
+        localStorage.removeItem(LEGACY_LS_KEY);
+      }
+    }
+  } catch {
+    // Silent fallback
   }
+}
+
+export function exportSaveToJson(saveData: GameSaveData): string {
+  const validated = migrateAndValidateSave(saveData);
+  const envelope = {
+    app: 'MEU_IMPERIO' as const,
+    schemaVersion: SCHEMA_VERSION,
+    exportedAt: new Date().toISOString(),
+    save: validated,
+  };
+  return JSON.stringify(envelope, null, 2);
+}
+
+/**
+ * Valida e importa um JSON de backup (aceita envelope oficial ou save bruto legado).
+ */
+export function parseImportedSaveJson(jsonText: string): GameSaveData {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    throw new Error('O arquivo selecionado não contém um JSON válido.');
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Estrutura de backup inválida.');
+  }
+
+  const envelopeCheck = SaveBackupEnvelopeSchema.safeParse(parsed);
+  if (envelopeCheck.success) {
+    return migrateAndValidateSave(envelopeCheck.data.save);
+  }
+
+  // Aceitar também exportação direta de GameSaveData (legado) desde que tenha campos mínimos
+  const raw = parsed as Record<string, unknown>;
+  if (typeof raw.businessName === 'string' && typeof raw.day === 'number') {
+    return migrateAndValidateSave(raw);
+  }
+
+  throw new Error('Este arquivo não é um backup compatível com o MEU IMPÉRIO.');
+}
+
+export async function importSaveToSlot(
+  jsonText: string,
+  slotId: SaveSlotId = 'slot_1'
+): Promise<GameSaveData> {
+  const validated = parseImportedSaveJson(jsonText);
+  return saveGame(validated, slotId);
 }
