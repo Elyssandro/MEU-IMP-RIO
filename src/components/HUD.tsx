@@ -4,6 +4,7 @@
  */
 
 import React from 'react';
+import { excellentStreak } from '../game/streak';
 import { DailyEvent, GameSaveData } from '../types/game';
 import { PROPERTY_STAGES, ENTERPRISES, BUSINESS_LEVELS } from '../game/constants';
 import {
@@ -136,6 +137,12 @@ export const HUD: React.FC<HUDProps> = ({
               </span>
             </div>
 
+            {excellentStreak(gameData.history) > 0 && (
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-400 px-2 font-bold text-slate-950" title="Entregas excelentes seguidas. Cada uma soma 5% na próxima excelente, até 25%.">
+                🔥 {excellentStreak(gameData.history)} em sequência
+              </span>
+            )}
+
             <span className="text-slate-700" aria-hidden="true">·</span>
 
             <div className="flex items-center gap-1 whitespace-nowrap shrink-0">
@@ -247,6 +254,9 @@ export const HUD: React.FC<HUDProps> = ({
           <span className="whitespace-nowrap font-mono-numbers">Dia {gameData.day}</span>
           <span className="text-slate-700">·</span>
           <span className="whitespace-nowrap text-amber-300 font-mono-numbers">Rep {gameData.reputation ?? 50}</span>
+          {excellentStreak(gameData.history) > 0 && (
+            <span className="whitespace-nowrap font-bold text-amber-300">🔥 {excellentStreak(gameData.history)}</span>
+          )}
           <span className="text-slate-700">·</span>
           <span className="whitespace-nowrap text-sky-300">
             Est. {currentStage.id}/5 ({progressPercent}%)
