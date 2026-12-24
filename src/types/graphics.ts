@@ -3,7 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { CustomerOrder, EnterpriseId, PropertyStageId, RestorationActionId } from './game';
+import {
+  CustomerOrder,
+  EnterpriseId,
+  PropertyStageId,
+  RestorationActionId,
+  ShopCustomization,
+} from './game';
 
 export type GraphicsQuality = 'auto' | 'low' | 'medium' | 'high';
 export type ConcreteGraphicsQuality = 'low' | 'medium' | 'high';
@@ -104,6 +110,9 @@ export interface RendererSyncState {
   timeCycleSpeed?: TimeCycleSpeed;
   autoServeByStaff?: boolean;
   staffSpeedMultiplier?: number;
+  shopCustomization?: ShopCustomization;
+  shopLayoutSlots?: string[];
+  ownedBranchesCount?: number;
 }
 
 export interface SceneRendererCallbacks {

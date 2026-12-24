@@ -22,6 +22,11 @@ import {
   BusinessUpgrade,
   EntrepreneurSkill,
   StaffCandidate,
+  BranchDefinition,
+  CampaignChapter,
+  PricingStrategy,
+  ShopCustomization,
+  SupplyPack,
 } from './types/game';
 import {
   CameraPreset,
@@ -37,6 +42,7 @@ import {
   generateDailyOrders,
 } from './game/constants';
 import {
+  applyStockSuppliesSavings,
   calculateEarlyLoanPayoff,
   canLevelUpBusiness,
   computeBusinessBonuses,
@@ -48,6 +54,12 @@ import {
   getEffectiveRenovationCost,
   rollDailyEvent,
 } from './game/economy';
+import {
+  computeMarketShare,
+  getBranchUpgradeCost,
+  getClaimableCampaignChapters,
+  PRICING_STRATEGIES,
+} from './game/expansion';
 import { addMoney, clampNonNegativeMoney, formatBRL, subtractMoney } from './game/money';
 import { CURRENT_SAVE_VERSION } from './services/saveSchema';
 import {
@@ -76,6 +88,7 @@ import { AnalyticsModal } from './components/AnalyticsModal';
 import { EntrepreneurSkillsModal } from './components/EntrepreneurSkillsModal';
 import { StaffManagementModal } from './components/StaffManagementModal';
 import { ShopOrganizerModal } from './components/ShopOrganizerModal';
+import { ExpansionModal } from './components/ExpansionModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { Toaster, toast as sonnerToast } from 'sonner';
 import { createGameLifecycleActor, GameScreenState } from './game/stateMachine';
@@ -194,6 +207,7 @@ export default function App() {
   const [showEntrepreneurSkills, setShowEntrepreneurSkills] = useState(false);
   const [showStaffManagement, setShowStaffManagement] = useState(false);
   const [showShopOrganizer, setShowShopOrganizer] = useState(false);
+  const [showExpansion, setShowExpansion] = useState(false);
   const [autoServeByStaff, setAutoServeByStaff] = useState(true);
   const [showAnalytics, setShowAnalytics] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -226,6 +240,7 @@ export default function App() {
     showEntrepreneurSkills ||
     showStaffManagement ||
     showShopOrganizer ||
+    showExpansion ||
     showAnalytics ||
     showSettings ||
     showHelp ||
@@ -234,17 +249,31 @@ export default function App() {
 
   // Estado derivado da economia
   const activeEvent = useMemo(() => getDailyEventById(gameData.activeEventId), [gameData.activeEventId]);
+  const marketShare = useMemo(() => computeMarketShare(gameData), [gameData]);
   const businessBonuses = useMemo(
     () =>
       computeBusinessBonuses(
         gameData.businessLevel || 1,
         gameData.purchasedUpgrades,
         gameData.unlockedSkills,
-        gameData.hiredStaff
+        gameData.hiredStaff,
+        gameData.pricingStrategy,
+        marketShare.demandBonusFromDominance
       ),
-    [gameData.businessLevel, gameData.purchasedUpgrades, gameData.unlockedSkills, gameData.hiredStaff]
+    [
+      gameData.businessLevel,
+      gameData.purchasedUpgrades,
+      gameData.unlockedSkills,
+      gameData.hiredStaff,
+      gameData.pricingStrategy,
+      marketShare.demandBonusFromDominance,
+    ]
   );
   const claimableObjectivesCount = useMemo(() => getClaimableObjectives(gameData).length, [gameData]);
+  const claimableCampaignCount = useMemo(
+    () => getClaimableCampaignChapters(gameData).length,
+    [gameData]
+  );
   const levelUpAvailable = useMemo(() => canLevelUpBusiness(gameData), [gameData]);
 
   // Manter serviço de áudio sincronizado com preferências salvas
@@ -290,6 +319,7 @@ export default function App() {
         setShowEntrepreneurSkills(false);
         setShowStaffManagement(false);
         setShowShopOrganizer(false);
+        setShowExpansion(false);
         setShowAnalytics(false);
         setShowSettings(false);
         setShowHelp(false);
@@ -313,6 +343,11 @@ export default function App() {
       if (e.key === 'o' || e.key === 'O') {
         sound.playClick();
         setShowShopOrganizer(true);
+        return;
+      }
+      if (e.key === 'x' || e.key === 'X') {
+        sound.playClick();
+        setShowExpansion(true);
         return;
       }
 
@@ -362,6 +397,7 @@ export default function App() {
         | 'utilityDeduction'
         | 'wagesDeduction'
         | 'franchiseRoyaltyIncome'
+        | 'branchNetIncome'
         | 'missedLoanCount'
       >,
       upgradeInfo?: PropertyStageInfo
@@ -376,6 +412,7 @@ export default function App() {
         wagesDeduction: closing.wagesDeduction > 0 ? closing.wagesDeduction : undefined,
         franchiseRoyaltyIncome:
           closing.franchiseRoyaltyIncome > 0 ? closing.franchiseRoyaltyIncome : undefined,
+        branchNetIncome: closing.branchNetIncome > 0 ? closing.branchNetIncome : undefined,
         missedLoanCount: closing.missedLoanCount > 0 ? closing.missedLoanCount : undefined,
         reputationChange: netRepChange !== 0 ? netRepChange : undefined,
         resultingBalance: closing.resultingBalance,
@@ -391,8 +428,8 @@ export default function App() {
         stats: {
           ...dataAfterAction.stats,
           totalEarnedFromBusiness: addMoney(
-            dataAfterAction.stats.totalEarnedFromBusiness || 0,
-            closing.franchiseRoyaltyIncome
+            addMoney(dataAfterAction.stats.totalEarnedFromBusiness || 0, closing.franchiseRoyaltyIncome),
+            closing.branchNetIncome
           ),
           totalSpentOnWages: addMoney(dataAfterAction.stats.totalSpentOnWages || 0, closing.wagesDeduction),
         },
@@ -426,11 +463,14 @@ export default function App() {
   const handleContinueGame = async (slotId: SaveSlotId) => {
     const loaded = await loadGame(slotId);
     if (loaded) {
+      const loadedMarket = computeMarketShare(loaded);
       const bonuses = computeBusinessBonuses(
         loaded.businessLevel || 1,
         loaded.purchasedUpgrades,
         loaded.unlockedSkills,
-        loaded.hiredStaff
+        loaded.hiredStaff,
+        loaded.pricingStrategy,
+        loadedMarket.demandBonusFromDominance
       );
       const needsQueueTopUp =
         (loaded.ordersCompletedToday || 0) === 0 &&
@@ -446,7 +486,9 @@ export default function App() {
               loaded.purchasedUpgrades,
               getDailyEventById(loaded.activeEventId),
               loaded.unlockedSkills,
-              loaded.hiredStaff
+              loaded.hiredStaff,
+              loaded.pricingStrategy,
+              loadedMarket.demandBonusFromDominance
             ),
           }
         : loaded;
@@ -730,14 +772,20 @@ export default function App() {
     const remainingOrders = (gameData.activeOrders || []).filter((o) => o.id !== order.id);
     const nextOrdersDone = (gameData.ordersCompletedToday || 0) + 1;
 
+    const stockUsed = (gameData.suppliesStock ?? 0) > 0;
+    const nextSuppliesStock = stockUsed ? Math.max(0, (gameData.suppliesStock ?? 0) - 1) : gameData.suppliesStock ?? 0;
+
     const description = `${result.feedbackMessage} Receita bruta: R$ ${result.grossRevenue.toFixed(2)}, Insumos: -R$ ${result.suppliesCost.toFixed(2)}${
-      result.wasteCost > 0 ? `, Desperdício por erro: -R$ ${result.wasteCost.toFixed(2)}` : ''
-    }${result.tipAmount > 0 ? `, Gorjeta: +R$ ${result.tipAmount.toFixed(2)}` : ''}.`;
+      stockUsed ? ' (Estoque -65%)' : ''
+    }${result.wasteCost > 0 ? `, Desperdício por erro: -R$ ${result.wasteCost.toFixed(2)}` : ''}${
+      result.tipAmount > 0 ? `, Gorjeta: +R$ ${result.tipAmount.toFixed(2)}` : ''
+    }.`;
 
     const dataAfterOrder: GameSaveData = {
       ...gameData,
       money: newMoney,
       reputation: newRep,
+      suppliesStock: nextSuppliesStock,
       activeOrders: remainingOrders,
       ordersCompletedToday: nextOrdersDone,
       stats: {
@@ -820,8 +868,13 @@ export default function App() {
       const order = gameData.activeOrders?.find((o) => o.id === orderId);
       if (!order) return;
 
-      const result = computeStaffOrderResult(
+      const { effectiveOrder: discountedOrder, stockConsumed } = applyStockSuppliesSavings(
         order,
+        gameData.suppliesStock ?? 0
+      );
+
+      const result = computeStaffOrderResult(
+        discountedOrder,
         staffScore,
         staffName,
         businessBonuses,
@@ -837,6 +890,9 @@ export default function App() {
       );
       const remainingOrders = (gameData.activeOrders || []).filter((o) => o.id !== order.id);
       const nextOrdersDone = currentOrdersDone + 1;
+      const nextSuppliesStock = stockConsumed
+        ? Math.max(0, (gameData.suppliesStock ?? 0) - 1)
+        : gameData.suppliesStock ?? 0;
       const hasMoreToday =
         nextOrdersDone < businessBonuses.dailyOrderLimit && remainingOrders.length > 0;
 
@@ -844,7 +900,7 @@ export default function App() {
         day: gameData.day,
         actionType: 'pedido_minigame',
         title: `Atendimento da Equipe: ${order.title}`,
-        description: `${staffName} atendeu ${order.customerName} no balcão 3D (Nota ${result.score}/100 · Bruto ${formatBRL(result.grossRevenue)}, Gorjeta ${formatBRL(result.tipAmount)}, Insumos -${formatBRL(result.suppliesCost)}).`,
+        description: `${staffName} atendeu ${order.customerName} no balcão 3D (Nota ${result.score}/100 · Bruto ${formatBRL(result.grossRevenue)}, Gorjeta ${formatBRL(result.tipAmount)}, Insumos -${formatBRL(result.suppliesCost)}${stockConsumed ? ' c/ Estoque' : ''}).`,
         financialChange: result.netProfit,
         resultingBalance: newMoney,
         reputationChange: result.reputationChange,
@@ -856,6 +912,7 @@ export default function App() {
         ...gameData,
         money: newMoney,
         reputation: newReputation,
+        suppliesStock: nextSuppliesStock,
         activeOrders: remainingOrders,
         ordersCompletedToday: nextOrdersDone,
         history: [historyEntry, ...gameData.history],
@@ -966,7 +1023,9 @@ export default function App() {
       gameData.businessLevel || 1,
       gameData.purchasedUpgrades,
       nextSkills,
-      gameData.hiredStaff
+      gameData.hiredStaff,
+      gameData.pricingStrategy,
+      marketShare.demandBonusFromDominance
     );
     const remainingSlots = Math.max(0, nextBonuses.dailyOrderLimit - (gameData.ordersCompletedToday || 0));
     let nextActiveOrders = gameData.activeOrders;
@@ -979,7 +1038,9 @@ export default function App() {
         gameData.purchasedUpgrades,
         activeEvent,
         nextSkills,
-        gameData.hiredStaff
+        gameData.hiredStaff,
+        gameData.pricingStrategy,
+        marketShare.demandBonusFromDominance
       );
       nextActiveOrders = [...(gameData.activeOrders || []), ...generated.slice(0, extraNeeded)];
     }
@@ -1012,7 +1073,9 @@ export default function App() {
       gameData.businessLevel || 1,
       gameData.purchasedUpgrades,
       gameData.unlockedSkills,
-      nextHired
+      nextHired,
+      gameData.pricingStrategy,
+      marketShare.demandBonusFromDominance
     );
     const remainingSlots = Math.max(0, nextBonuses.dailyOrderLimit - (gameData.ordersCompletedToday || 0));
     let nextActiveOrders = gameData.activeOrders;
@@ -1025,7 +1088,9 @@ export default function App() {
         gameData.purchasedUpgrades,
         activeEvent,
         gameData.unlockedSkills,
-        nextHired
+        nextHired,
+        gameData.pricingStrategy,
+        marketShare.demandBonusFromDominance
       );
       nextActiveOrders = [...(gameData.activeOrders || []), ...generated.slice(0, extraNeeded)];
     }
@@ -1082,6 +1147,141 @@ export default function App() {
     }
   };
 
+  // Atualizar customização visual 3D da loja (cores, piso, iluminação)
+  const handleUpdateShopCustomization = (nextCustomization: ShopCustomization) => {
+    const updatedData: GameSaveData = {
+      ...gameData,
+      shopCustomization: nextCustomization,
+    };
+    persistProgress(updatedData);
+    showToast('Visual 3D da loja atualizado em tempo real!', 'success');
+  };
+
+  // Inaugurar nova filial comercial no bairro
+  const handleOpenBranch = (branch: BranchDefinition) => {
+    const owned = gameData.ownedBranches ?? [];
+    if (owned.some((b) => b.id === branch.id)) return;
+    if (
+      gameData.currentStageId < branch.minStageId ||
+      (gameData.businessLevel || 1) < branch.minBusinessLevel ||
+      owned.length < branch.minOwnedBranches
+    ) {
+      return;
+    }
+    if (gameData.money < branch.openCost) return;
+
+    sound.playStageUpgrade();
+    const newMoney = clampNonNegativeMoney(subtractMoney(gameData.money, branch.openCost));
+    const newRep = Math.min(100, (gameData.reputation ?? 50) + 4);
+    const updatedData: GameSaveData = {
+      ...gameData,
+      money: newMoney,
+      reputation: newRep,
+      ownedBranches: [...owned, { id: branch.id, tier: 1, openedOnDay: gameData.day }],
+      stats: {
+        ...gameData.stats,
+        totalSpentOnUpgrades: addMoney(gameData.stats.totalSpentOnUpgrades || 0, branch.openCost),
+      },
+    };
+    persistProgress(updatedData);
+    showToast(`Filial "${branch.name}" inaugurada! (+4 Rep e lucro diário garantido)`, 'success');
+  };
+
+  // Evoluir porte de uma filial existente (Tier 1 -> 2 -> 3)
+  const handleUpgradeBranch = (branch: BranchDefinition) => {
+    const owned = gameData.ownedBranches ?? [];
+    const current = owned.find((b) => b.id === branch.id);
+    if (!current || current.tier >= 3) return;
+    const upgradeCost = getBranchUpgradeCost(branch, current.tier);
+    if (gameData.money < upgradeCost) return;
+
+    sound.playStageUpgrade();
+    const nextTier = (current.tier + 1) as 1 | 2 | 3;
+    const newMoney = clampNonNegativeMoney(subtractMoney(gameData.money, upgradeCost));
+    const newRep = Math.min(100, (gameData.reputation ?? 50) + 2);
+    const updatedData: GameSaveData = {
+      ...gameData,
+      money: newMoney,
+      reputation: newRep,
+      ownedBranches: owned.map((b) => (b.id === branch.id ? { ...b, tier: nextTier } : b)),
+      stats: {
+        ...gameData.stats,
+        totalSpentOnUpgrades: addMoney(gameData.stats.totalSpentOnUpgrades || 0, upgradeCost),
+      },
+    };
+    persistProgress(updatedData);
+    showToast(`Filial "${branch.name}" elevada ao Porte ${nextTier}/3! (+2 Rep)`, 'success');
+  };
+
+  // Alterar estratégia de precificação dinâmica
+  const handleChangePricing = (strategy: PricingStrategy) => {
+    if ((gameData.pricingStrategy ?? 'equilibrado') === strategy) return;
+    const nextGameBase: GameSaveData = {
+      ...gameData,
+      pricingStrategy: strategy,
+    };
+    const nextMarket = computeMarketShare(nextGameBase);
+    let nextActiveOrders = gameData.activeOrders;
+    if ((gameData.ordersCompletedToday || 0) === 0) {
+      nextActiveOrders = generateDailyOrders(
+        gameData.chosenEnterpriseId,
+        gameData.businessLevel || 1,
+        gameData.reputation ?? 50,
+        gameData.purchasedUpgrades,
+        activeEvent,
+        gameData.unlockedSkills,
+        gameData.hiredStaff,
+        strategy,
+        nextMarket.demandBonusFromDominance
+      );
+    }
+    persistProgress({
+      ...nextGameBase,
+      activeOrders: nextActiveOrders,
+    });
+    showToast(
+      `Precificação alterada para "${PRICING_STRATEGIES[strategy].name}".`,
+      'info'
+    );
+  };
+
+  // Comprar lote de insumos no atacado (-65% custo por pedido)
+  const handleBuySupplies = (pack: SupplyPack, effectiveCost: number) => {
+    if (gameData.money < effectiveCost) return;
+    const newMoney = clampNonNegativeMoney(subtractMoney(gameData.money, effectiveCost));
+    const updatedData: GameSaveData = {
+      ...gameData,
+      money: newMoney,
+      suppliesStock: (gameData.suppliesStock ?? 0) + pack.units,
+      stats: {
+        ...gameData.stats,
+        totalSpentOnSupplies: addMoney(gameData.stats.totalSpentOnSupplies || 0, effectiveCost),
+      },
+    };
+    persistProgress(updatedData);
+    showToast(`+${pack.units} insumos adicionados ao estoque (-65% custo nos próximos pedidos)!`, 'success');
+  };
+
+  // Resgatar recompensa de capítulo da campanha de franquias
+  const handleClaimCampaignChapter = (chapter: CampaignChapter) => {
+    const claimed = gameData.claimedCampaignChapterIds ?? [];
+    if (claimed.includes(chapter.id)) return;
+    sound.playStageUpgrade();
+    const newMoney = addMoney(gameData.money, chapter.rewardMoney);
+    const newRep = Math.min(100, (gameData.reputation ?? 50) + chapter.rewardReputation);
+    const updatedData: GameSaveData = {
+      ...gameData,
+      money: newMoney,
+      reputation: newRep,
+      claimedCampaignChapterIds: [...claimed, chapter.id],
+    };
+    persistProgress(updatedData);
+    showToast(
+      `Capítulo ${chapter.chapterNumber} "${chapter.title}" concluído: +${formatBRL(chapter.rewardMoney)} e +${chapter.rewardReputation} Rep!`,
+      'success'
+    );
+  };
+
   // Avançar para o Próximo Dia (fechamento financeiro já foi aplicado e exibido no DaySummaryModal)
   const handleAdvanceDay = () => {
     sound.playDayPassed();
@@ -1098,7 +1298,9 @@ export default function App() {
       gameData.purchasedUpgrades,
       nextEvent,
       gameData.unlockedSkills,
-      gameData.hiredStaff
+      gameData.hiredStaff,
+      gameData.pricingStrategy,
+      marketShare.demandBonusFromDominance
     );
 
     const updated: GameSaveData = {
@@ -1205,6 +1407,9 @@ export default function App() {
       timeCycleSpeed,
       autoServeByStaff,
       staffSpeedMultiplier: Number((1 + businessBonuses.staffServiceSpeedBonusRatio).toFixed(2)),
+      shopCustomization: gameData.shopCustomization,
+      shopLayoutSlots: gameData.shopLayoutSlots,
+      ownedBranchesCount: gameData.ownedBranches?.length ?? 0,
     }),
     [
       gameData.completedActions,
@@ -1219,6 +1424,9 @@ export default function App() {
       gameData.reputation,
       gameData.activeOrders,
       gameData.ordersCompletedToday,
+      gameData.shopCustomization,
+      gameData.shopLayoutSlots,
+      gameData.ownedBranches?.length,
       businessBonuses.dailyOrderLimit,
       businessBonuses.staffServiceSpeedBonusRatio,
       reducedMotion,
@@ -1228,6 +1436,11 @@ export default function App() {
       autoServeByStaff,
     ]
   );
+
+  const effectiveMinigameOrder = useMemo(() => {
+    if (!selectedOrderForMinigame) return null;
+    return applyStockSuppliesSavings(selectedOrderForMinigame, gameData.suppliesStock ?? 0).effectiveOrder;
+  }, [selectedOrderForMinigame, gameData.suppliesStock]);
 
   const hasMoreOrdersAfterCurrent =
     (gameData.ordersCompletedToday || 0) + 1 < businessBonuses.dailyOrderLimit &&
@@ -1262,6 +1475,8 @@ export default function App() {
               gameData={gameData}
               activeEvent={activeEvent}
               claimableObjectivesCount={claimableObjectivesCount}
+              claimableCampaignCount={claimableCampaignCount}
+              marketSharePercent={marketShare.playerSharePercent}
               canLevelUp={levelUpAvailable}
               dailyOrderLimit={businessBonuses.dailyOrderLimit}
               onOpenDailyPlanner={() => setShowDailyPlanner(true)}
@@ -1270,6 +1485,7 @@ export default function App() {
               onOpenSkills={() => setShowEntrepreneurSkills(true)}
               onOpenStaff={() => setShowStaffManagement(true)}
               onOpenShopOrganizer={() => setShowShopOrganizer(true)}
+              onOpenExpansion={() => setShowExpansion(true)}
               onStartTutorial={() => startInteractiveTutorial()}
               onOpenAnalytics={() => setShowAnalytics(true)}
               onOpenSettings={() => setShowSettings(true)}
@@ -1361,9 +1577,9 @@ export default function App() {
               />
             )}
 
-            {selectedOrderForMinigame && (
+            {effectiveMinigameOrder && (
               <MinigameModal
-                order={selectedOrderForMinigame}
+                order={effectiveMinigameOrder}
                 bonuses={businessBonuses}
                 reputationGainMultiplier={activeEvent?.reputationGainMultiplier ?? 1}
                 hasMoreOrdersToday={hasMoreOrdersAfterCurrent}
@@ -1410,6 +1626,21 @@ export default function App() {
                 onClose={() => setShowShopOrganizer(false)}
                 onReorderZones={handleReorderShopZones}
                 onReorderOrders={handleReorderActiveOrders}
+                onUpdateCustomization={handleUpdateShopCustomization}
+              />
+            )}
+
+            {showExpansion && (
+              <ExpansionModal
+                gameData={gameData}
+                activeEvent={activeEvent}
+                bonuses={businessBonuses}
+                onClose={() => setShowExpansion(false)}
+                onOpenBranch={handleOpenBranch}
+                onUpgradeBranch={handleUpgradeBranch}
+                onChangePricing={handleChangePricing}
+                onBuySupplies={handleBuySupplies}
+                onClaimCampaignChapter={handleClaimCampaignChapter}
               />
             )}
 

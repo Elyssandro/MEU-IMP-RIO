@@ -11,6 +11,8 @@ import {
   GameSaveData,
   MinigameBand,
   MinigameResult,
+  OwnedBranch,
+  PricingStrategy,
   PropertyStageId,
 } from '../types/game';
 import {
@@ -20,6 +22,11 @@ import {
   GAME_OBJECTIVES,
   STAFF_ROSTER,
 } from './constants';
+import {
+  computeTotalDailyBranchIncome,
+  PRICING_STRATEGIES,
+  STOCK_SUPPLIES_DISCOUNT_RATIO,
+} from './expansion';
 import { addMoney, clampNonNegativeMoney, multiplyMoney, subtractMoney } from './money';
 
 export interface SkillBonusesSummary {
@@ -181,11 +188,14 @@ export function computeBusinessBonuses(
   businessLevel: number,
   purchasedUpgrades: string[] = [],
   unlockedSkills: string[] = [],
-  hiredStaff: string[] = []
+  hiredStaff: string[] = [],
+  pricingStrategy: PricingStrategy = 'equilibrado',
+  marketDominanceBonus = 0
 ): BusinessBonuses {
   const owned = new Set(purchasedUpgrades);
   const skills = computeSkillBonuses(unlockedSkills);
   const staff = computeStaffBonuses(hiredStaff);
+  const pricing = PRICING_STRATEGIES[pricingStrategy] ?? PRICING_STRATEGIES.equilibrado;
 
   let rawQuality = 0;
   let totalDemandBonus = 0;
@@ -207,7 +217,12 @@ export function computeBusinessBonuses(
     levelQuality + upgradeQuality + skills.qualityBonusPoints + staff.qualityBonusPoints
   );
 
-  const demandMultiplier = Number((1 + totalDemandBonus / 250 + skills.demandBonusRatio).toFixed(3));
+  const demandMultiplier = Number(
+    (
+      (1 + totalDemandBonus / 250 + skills.demandBonusRatio + marketDominanceBonus) *
+      pricing.budgetMultiplier
+    ).toFixed(3)
+  );
   const suppliesDiscountRatio = Number(
     Math.min(
       0.55,
@@ -218,11 +233,12 @@ export function computeBusinessBonuses(
   );
   const tipMultiplier = Number(
     (
-      1 +
-      (owned.has('upg_atend_balcao_lounge') ? 0.25 : 0) +
-      (owned.has('upg_atend_totem_digital') ? 0.15 : 0) +
-      skills.tipBonusRatio +
-      staff.tipBonusRatio
+      (1 +
+        (owned.has('upg_atend_balcao_lounge') ? 0.25 : 0) +
+        (owned.has('upg_atend_totem_digital') ? 0.15 : 0) +
+        skills.tipBonusRatio +
+        staff.tipBonusRatio) *
+      pricing.tipBonusMultiplier
     ).toFixed(2)
   );
   const netMarginBonusRatio = Number(
@@ -256,8 +272,9 @@ export function computeBusinessBonuses(
     (owned.has('upg_exp_deposito_anexo') ? 1 : 0) +
     (owned.has('upg_atend_totem_digital') ? 1 : 0) +
     skills.extraDailyOrders +
-    staff.extraDailyOrders;
-  const maxOrderCap = 8 + skills.maxOrderLimitCapBonus;
+    staff.extraDailyOrders +
+    pricing.extraDailyOrders;
+  const maxOrderCap = 8 + skills.maxOrderLimitCapBonus + pricing.extraDailyOrders;
   const dailyOrderLimit = Math.min(maxOrderCap, baseLimit + extraCapacity);
 
   return {
@@ -275,6 +292,35 @@ export function computeBusinessBonuses(
     dailyOrderLimit,
     dailyWages,
     hasCorporateTraffic: owned.has('upg_mkt_trafego_pago'),
+  };
+}
+
+/**
+ * Aplica economia real de insumos quando há unidades em estoque estratégico.
+ */
+export function applyStockSuppliesSavings(
+  order: CustomerOrder,
+  suppliesStock: number
+): {
+  effectiveOrder: CustomerOrder;
+  stockConsumed: boolean;
+  stockSavedAmount: number;
+} {
+  if (suppliesStock <= 0) {
+    return { effectiveOrder: order, stockConsumed: false, stockSavedAmount: 0 };
+  }
+  const discountedSupplies = Math.max(
+    4,
+    Math.round(order.suppliesCost * (1 - STOCK_SUPPLIES_DISCOUNT_RATIO))
+  );
+  const saved = clampNonNegativeMoney(subtractMoney(order.suppliesCost, discountedSupplies));
+  return {
+    effectiveOrder: {
+      ...order,
+      suppliesCost: discountedSupplies,
+    },
+    stockConsumed: true,
+    stockSavedAmount: saved,
   };
 }
 
@@ -327,6 +373,7 @@ export interface DailyClosingResult {
   utilityDeduction: number;
   wagesDeduction: number;
   franchiseRoyaltyIncome: number;
+  branchNetIncome: number;
   totalDeductions: number;
   missedLoanCount: number;
   reputationPenalty: number;
@@ -336,7 +383,7 @@ export interface DailyClosingResult {
 }
 
 /**
- * Calcula e aplica todos os débitos fixos e royalties de franquias do fechamento diário de forma transparente.
+ * Calcula e aplica todos os débitos fixos, lucro de filiais e royalties de franquias do fechamento diário.
  */
 export function computeDailyClosing(
   gameData: Pick<
@@ -345,6 +392,7 @@ export function computeDailyClosing(
   > & {
     unlockedSkills?: string[];
     hiredStaff?: string[];
+    ownedBranches?: OwnedBranch[];
   },
   activeEvent: DailyEvent | null
 ): DailyClosingResult {
@@ -356,10 +404,10 @@ export function computeDailyClosing(
   );
 
   const franchiseRoyaltyIncome = bonuses.dailyFranchiseRoyalties;
-  let balance =
-    franchiseRoyaltyIncome > 0
-      ? addMoney(gameData.money, franchiseRoyaltyIncome)
-      : gameData.money;
+  const branchNetIncome = computeTotalDailyBranchIncome(gameData.ownedBranches);
+  const passiveIncome = addMoney(franchiseRoyaltyIncome, branchNetIncome);
+
+  let balance = passiveIncome > 0 ? addMoney(gameData.money, passiveIncome) : gameData.money;
   let loanDeduction = 0;
   let missedLoanCount = 0;
   let reputationPenalty = 0;
@@ -412,6 +460,7 @@ export function computeDailyClosing(
     utilityDeduction,
     wagesDeduction,
     franchiseRoyaltyIncome,
+    branchNetIncome,
     totalDeductions,
     missedLoanCount,
     reputationPenalty,

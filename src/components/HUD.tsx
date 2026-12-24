@@ -41,6 +41,7 @@ import {
   GraduationCap,
   LayoutGrid,
   Sparkle,
+  Building2,
 } from 'lucide-react';
 import { sound } from '../services/audio';
 import {
@@ -59,6 +60,8 @@ interface HUDProps {
   gameData: GameSaveData;
   activeEvent: DailyEvent | null;
   claimableObjectivesCount: number;
+  claimableCampaignCount?: number;
+  marketSharePercent?: number;
   canLevelUp: boolean;
   dailyOrderLimit: number;
   onOpenDailyPlanner: () => void;
@@ -67,6 +70,7 @@ interface HUDProps {
   onOpenSkills?: () => void;
   onOpenStaff?: () => void;
   onOpenShopOrganizer?: () => void;
+  onOpenExpansion?: () => void;
   onStartTutorial?: () => void;
   onOpenAnalytics: () => void;
   onOpenSettings: () => void;
@@ -98,6 +102,8 @@ export const HUD: React.FC<HUDProps> = ({
   gameData,
   activeEvent,
   claimableObjectivesCount,
+  claimableCampaignCount = 0,
+  marketSharePercent,
   canLevelUp,
   dailyOrderLimit,
   onOpenDailyPlanner,
@@ -105,6 +111,7 @@ export const HUD: React.FC<HUDProps> = ({
   onOpenSkills,
   onOpenStaff,
   onOpenShopOrganizer,
+  onOpenExpansion,
   onStartTutorial,
   onOpenAnalytics,
   onOpenSettings,
@@ -255,6 +262,36 @@ export const HUD: React.FC<HUDProps> = ({
               </span>
             </div>
 
+            {marketSharePercent !== undefined && (
+              <>
+                <span className="text-slate-700 hidden xl:inline" aria-hidden="true">·</span>
+                <div
+                  className="hidden xl:flex items-center gap-1 whitespace-nowrap shrink-0"
+                  title="Sua fatia de mercado no bairro frente aos concorrentes"
+                >
+                  <span className="text-slate-400">Share:</span>
+                  <span className="font-semibold text-amber-300 font-mono-numbers">
+                    {marketSharePercent}%
+                  </span>
+                </div>
+              </>
+            )}
+
+            {(gameData.suppliesStock ?? 0) > 0 && (
+              <>
+                <span className="text-slate-700 hidden 2xl:inline" aria-hidden="true">·</span>
+                <div
+                  className="hidden 2xl:flex items-center gap-1 whitespace-nowrap shrink-0"
+                  title="Insumos em estoque (-65% de custo por pedido)"
+                >
+                  <span className="text-slate-400">Est:</span>
+                  <span className="font-semibold text-teal-300 font-mono-numbers">
+                    {gameData.suppliesStock}
+                  </span>
+                </div>
+              </>
+            )}
+
             {gameData.loans && gameData.loans.length > 0 && (
               <>
                 <span className="text-slate-700" aria-hidden="true">·</span>
@@ -325,11 +362,36 @@ export const HUD: React.FC<HUDProps> = ({
                   sound.playClick();
                   onOpenShopOrganizer();
                 }}
-                title="Organizar Setores da Loja e Prioridade da Fila (O)"
+                title="Organizar Setores, Cores e Iluminação 3D da Loja (O)"
                 className="hidden sm:flex items-center gap-1.5 px-2.5 py-2 text-xs font-bold text-teal-200 bg-slate-900 hover:bg-slate-800 border border-teal-700/50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LayoutGrid className="w-4 h-4 text-teal-400" />
                 <span className="hidden xl:inline">Organizar</span>
+              </button>
+            )}
+
+            {onOpenExpansion && (
+              <button
+                data-tour="expansion-btn"
+                onClick={() => {
+                  sound.playClick();
+                  onOpenExpansion();
+                }}
+                title="Filiais, Concorrência, Preços, Estoque & Campanha (X)"
+                className="relative hidden sm:flex items-center gap-1.5 px-2.5 py-2 text-xs font-bold text-amber-200 bg-amber-950/50 hover:bg-amber-900/60 border border-amber-600/50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Building2 className="w-4 h-4 text-amber-400" />
+                <span className="hidden lg:inline">
+                  Expansão{(gameData.ownedBranches?.length || 0) > 0 ? ` (${gameData.ownedBranches!.length})` : ''}
+                </span>
+                {claimableCampaignCount > 0 && (
+                  <span
+                    title={`${claimableCampaignCount} capítulo(s) da campanha prontos para resgate`}
+                    className="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold flex items-center justify-center ring-2 ring-slate-950"
+                  >
+                    {claimableCampaignCount}
+                  </span>
+                )}
               </button>
             )}
 
@@ -434,6 +496,17 @@ export const HUD: React.FC<HUDProps> = ({
               className="sm:hidden text-teal-300 font-bold underline cursor-pointer shrink-0"
             >
               Organizar
+            </button>
+          )}
+          {onOpenExpansion && (
+            <button
+              onClick={() => {
+                sound.playClick();
+                onOpenExpansion();
+              }}
+              className="sm:hidden text-amber-300 font-bold underline cursor-pointer shrink-0"
+            >
+              Expansão{claimableCampaignCount > 0 ? ` (${claimableCampaignCount})` : ''}
             </button>
           )}
           <button
@@ -686,6 +759,7 @@ export const HUD: React.FC<HUDProps> = ({
             onPanToWorld={onPanToWorld}
             onCenterProperty={onCenterCamera}
             businessName={gameData.businessName}
+            ownedBranchIds={(gameData.ownedBranches ?? []).map((b) => b.id)}
           />
         </div>
       )}

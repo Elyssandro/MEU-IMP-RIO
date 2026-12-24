@@ -6,7 +6,20 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { CustomerOrder, RestorationActionId, PropertyStageId, EnterpriseId } from '../types/game';
+import {
+  CustomerOrder,
+  RestorationActionId,
+  PropertyStageId,
+  EnterpriseId,
+  ShopCustomization,
+} from '../types/game';
+import {
+  ACCENT_COLOR_OPTIONS,
+  DEFAULT_SHOP_CUSTOMIZATION,
+  FLOOR_FINISH_OPTIONS,
+  LIGHTING_MOOD_OPTIONS,
+  WALL_COLOR_OPTIONS,
+} from './expansion';
 import {
   CameraPreset,
   ConcreteGraphicsQuality,
@@ -196,6 +209,9 @@ export class CityRenderer3D implements ISceneRenderer {
   private timeCycleSpeed: TimeCycleSpeed = 1;
   private autoServeByStaff = true;
   private staffSpeedMultiplier = 1;
+  private shopCustomization: ShopCustomization = { ...DEFAULT_SHOP_CUSTOMIZATION };
+  private shopLayoutSlots: string[] = [];
+  private ownedBranchesCount = 0;
   private lastPropertySignature = '';
   private lastMilestoneScore = -1;
 
@@ -868,7 +884,13 @@ export class CityRenderer3D implements ISceneRenderer {
     }
     if (this.interiorLight) {
       const hasElectricity = this.completedActions.includes('consertar_eletricidade');
-      const baseInt = hasElectricity ? 2.4 + (this.businessLevel - 1) * 0.35 : 0.75;
+      const mood =
+        LIGHTING_MOOD_OPTIONS.find((m) => m.id === this.shopCustomization.lightingMood) ??
+        LIGHTING_MOOD_OPTIONS[0];
+      this.interiorLight.color.setHex(mood.lightHex);
+      const baseInt = hasElectricity
+        ? (2.4 + (this.businessLevel - 1) * 0.35) * mood.intensityMultiplier
+        : 0.75;
       this.interiorLight.intensity = baseInt + this.dampedNightFactor * (hasElectricity ? 1.25 : 0.28);
     }
 
@@ -1003,9 +1025,14 @@ export class CityRenderer3D implements ISceneRenderer {
     this.timeCycleSpeed = state.timeCycleSpeed ?? 1;
     this.autoServeByStaff = state.autoServeByStaff ?? true;
     this.staffSpeedMultiplier = state.staffSpeedMultiplier ?? 1;
+    this.shopCustomization = state.shopCustomization ?? { ...DEFAULT_SHOP_CUSTOMIZATION };
+    this.shopLayoutSlots = state.shopLayoutSlots ?? [];
+    this.ownedBranchesCount = state.ownedBranchesCount ?? 0;
 
     const theme = ENTERPRISE_THEME[this.chosenEnterpriseId] ?? ENTERPRISE_THEME.grafica;
-    this.playerRig.setThemeColor(theme.hex);
+    const customAccent = ACCENT_COLOR_OPTIONS.find((c) => c.id === this.shopCustomization.accentColor);
+    const activeAccentHex = customAccent?.hex ?? theme.hex;
+    this.playerRig.setThemeColor(activeAccentHex);
     this.colliders = buildWorldColliders(this.purchasedUpgrades.includes('upg_exp_deposito_anexo'));
 
     if (prevDay !== this.day) {
@@ -1415,12 +1442,25 @@ export class CityRenderer3D implements ISceneRenderer {
       q: this.quality,
       lvl: this.businessLevel,
       upg: this.purchasedUpgrades,
+      cust: this.shopCustomization,
+      lay: this.shopLayoutSlots,
+      br: this.ownedBranchesCount,
     });
     if (signature === this.lastPropertySignature) return;
     this.lastPropertySignature = signature;
 
     const profile = getQualityProfile(this.quality, this.capabilities);
-    const theme = ENTERPRISE_THEME[this.chosenEnterpriseId] ?? ENTERPRISE_THEME.grafica;
+    const baseTheme = ENTERPRISE_THEME[this.chosenEnterpriseId] ?? ENTERPRISE_THEME.grafica;
+    const accentChoice = ACCENT_COLOR_OPTIONS.find((a) => a.id === this.shopCustomization.accentColor);
+    const wallChoice = WALL_COLOR_OPTIONS.find((wc) => wc.id === this.shopCustomization.wallColor);
+    const floorChoice = FLOOR_FINISH_OPTIONS.find((fc) => fc.id === this.shopCustomization.floorFinish);
+    const moodChoice =
+      LIGHTING_MOOD_OPTIONS.find((lm) => lm.id === this.shopCustomization.lightingMood) ??
+      LIGHTING_MOOD_OPTIONS[0];
+    const theme = {
+      ...baseTheme,
+      hex: accentChoice?.hex ?? baseTheme.hex,
+    };
 
     for (const child of [...this.propertyGroup.children]) {
       if (
@@ -1449,12 +1489,14 @@ export class CityRenderer3D implements ISceneRenderer {
     const h = PROPERTY_BOUNDS.height; // 5.2
     const d = PROPERTY_BOUNDS.halfD * 2; // 10
 
-    // 1. Piso Interior com Textura Procedural
+    // 1. Piso Interior com Textura Procedural + Acabamento Personalizado
     const floorStyle = hasFloorRestored ? 'new' : hasCleaning ? 'clean' : 'dirty';
-    const floorMat = this.pool.getStandardMaterial(`prop_floor_v2_${floorStyle}`, {
+    const floorFinishKey = this.shopCustomization.floorFinish;
+    const floorMat = this.pool.getStandardMaterial(`prop_floor_v3_${floorStyle}_${floorFinishKey}`, {
       map: createFloorTexture(floorStyle, profile.maxAnisotropy, 5, 4),
-      roughness: hasFloorRestored ? 0.22 : 0.85,
-      metalness: hasFloorRestored ? 0.22 : 0.05,
+      color: floorChoice?.tintHex ?? 0xffffff,
+      roughness: hasFloorRestored ? (floorChoice?.roughness ?? 0.22) : 0.85,
+      metalness: hasFloorRestored && floorFinishKey === 'marmore' ? 0.26 : hasFloorRestored ? 0.16 : 0.05,
     });
     const floor = new THREE.Mesh(
       this.pool.getGeometry('prop_floor_geo', () => new THREE.BoxGeometry(w - 0.3, 0.2, d - 0.3)),
@@ -1464,12 +1506,14 @@ export class CityRenderer3D implements ISceneRenderer {
     floor.receiveShadow = profile.shadowsEnabled;
     this.propertyGroup.add(floor);
 
-    // 2. Paredes Estruturais com Textura Procedural (Tijolo / Reboco / Pintura)
+    // 2. Paredes Estruturais com Textura Procedural + Paleta Personalizada
     const wallKey = hasPaint ? 'paint' : hasWallsRepaired ? 'repaired' : 'raw';
-    const wallMat = this.pool.getStandardMaterial(`prop_wall_v2_${wallKey}`, {
+    const wallColorKey = this.shopCustomization.wallColor;
+    const wallMat = this.pool.getStandardMaterial(`prop_wall_v3_${wallKey}_${wallColorKey}`, {
       map: createWallTexture(wallKey, profile.maxAnisotropy, 4, 2),
-      roughness: hasPaint ? 0.55 : 0.9,
-      metalness: hasPaint ? 0.06 : 0.02,
+      color: wallChoice?.tintHex ?? 0xffffff,
+      roughness: hasPaint ? 0.52 : 0.9,
+      metalness: hasPaint ? 0.08 : 0.02,
     });
 
     const backWall = new THREE.Mesh(
@@ -1792,15 +1836,103 @@ export class CityRenderer3D implements ISceneRenderer {
     );
     this.propertyGroup.add(stationsFurniture);
 
+    // 4D. Faixas luminosas de layout dos setores (reagem em tempo real à ordem definida no Organizador)
+    if (hasCleaning || this.currentStage >= 2) {
+      const zoneAnchorMap: Record<string, { x: number; z: number; color: number }> = {
+        balcao_atendimento: { x: 0, z: 2.35, color: theme.hex },
+        vitrine_exposicao: { x: -4.2, z: 3.4, color: 0x38bdf8 },
+        bancada_producao: { x: 4.2, z: -2.4, color: 0xf59e0b },
+        mesa_gestao: { x: -4.2, z: -2.4, color: 0x818cf8 },
+      };
+      const primaryZoneId = this.shopLayoutSlots[0] ?? 'balcao_atendimento';
+      const orderedIds =
+        this.shopLayoutSlots.length > 0 ? this.shopLayoutSlots : Object.keys(zoneAnchorMap);
+
+      orderedIds.forEach((zoneId, idx) => {
+        const anchor = zoneAnchorMap[zoneId];
+        if (!anchor) return;
+        const isPrimary = zoneId === primaryZoneId;
+        const stripColor = isPrimary ? theme.hex : anchor.color;
+        const stripMat = this.pool.getStandardMaterial(
+          `zone_strip_${zoneId}_${stripColor}_${isPrimary ? 1 : 0}`,
+          {
+            color: stripColor,
+            emissive: stripColor,
+            emissiveIntensity: isPrimary ? 0.65 : 0.22,
+            roughness: 0.35,
+            metalness: 0.2,
+          }
+        );
+        const stripWidth = isPrimary ? 2.4 : 1.5;
+        const strip = new THREE.Mesh(
+          this.pool.getGeometry(`zone_strip_geo_${isPrimary ? 'p' : 's'}`, () =>
+            new THREE.BoxGeometry(stripWidth, 0.04, 0.22)
+          ),
+          stripMat
+        );
+        strip.position.set(anchor.x, 0.22, anchor.z);
+        this.propertyGroup.add(strip);
+
+        // Pequeno totem luminoso indicando o setor #1 prioritário
+        if (idx === 0) {
+          const beacon = new THREE.Mesh(
+            this.pool.getGeometry('zone_priority_beacon', () => new THREE.CylinderGeometry(0.11, 0.14, 0.55, 10)),
+            stripMat
+          );
+          beacon.position.set(anchor.x + stripWidth * 0.52, 0.48, anchor.z);
+          this.propertyGroup.add(beacon);
+        }
+      });
+
+      // Moldura superior de iluminação ambiente personalizada
+      const ceilingTrimMat = this.pool.getStandardMaterial(
+        `ceiling_mood_trim_${moodChoice.id}_${theme.hex}`,
+        {
+          color: moodChoice.lightHex,
+          emissive: moodChoice.lightHex,
+          emissiveIntensity: moodChoice.id === 'neon' ? 0.9 : 0.45,
+          roughness: 0.25,
+        }
+      );
+      const ceilingTrim = new THREE.Mesh(
+        this.pool.getGeometry('ceiling_mood_strip', () => new THREE.BoxGeometry(w - 1.4, 0.1, 0.14)),
+        ceilingTrimMat
+      );
+      ceilingTrim.position.set(0, h - 0.32, -d / 2 + 0.35);
+      this.propertyGroup.add(ceilingTrim);
+    }
+
+    // 4E. Estrelas Douradas de Matriz na fachada para cada filial aberta na cidade
+    if (this.ownedBranchesCount > 0 && (hasFacade || this.currentStage >= 5)) {
+      const starMat = this.pool.getStandardMaterial('hq_branch_star_gold', {
+        color: 0xfbbf24,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.55,
+        metalness: 0.72,
+        roughness: 0.22,
+      });
+      const starGeo = this.pool.getGeometry('hq_branch_star_geo', () => new THREE.OctahedronGeometry(0.24, 0));
+      const count = Math.min(4, this.ownedBranchesCount);
+      for (let i = 0; i < count; i++) {
+        const offsetX = (i - (count - 1) / 2) * 0.72;
+        const star = new THREE.Mesh(starGeo, starMat);
+        star.position.set(offsetX, h + 1.05, d / 2 + 0.28);
+        this.propertyGroup.add(star);
+      }
+    }
+
     // 5. Entulhos e Lixo (fora do corredor central para permitir caminhar dentro)
     this.clearGroupChildren(this.debrisGroup);
     if (!hasRubbleCleared) {
       this.buildDebrisPiles();
     }
 
-    // 6. Iluminação interna (sempre um mínimo suave para legibilidade em 1ª pessoa)
+    // 6. Iluminação interna personalizada (sempre um mínimo suave para legibilidade em 1ª pessoa)
     if (this.interiorLight) {
-      this.interiorLight.intensity = hasElectricity ? 2.6 + (this.businessLevel - 1) * 0.35 : 0.75;
+      this.interiorLight.color.setHex(moodChoice.lightHex);
+      this.interiorLight.intensity = hasElectricity
+        ? (2.6 + (this.businessLevel - 1) * 0.35) * moodChoice.intensityMultiplier
+        : 0.75;
     }
     if (this.sparkLight) {
       this.sparkLight.intensity = !hasElectricity ? 1.5 : 0;

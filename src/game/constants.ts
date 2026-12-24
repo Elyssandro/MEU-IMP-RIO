@@ -18,7 +18,9 @@ import {
   DailyEvent,
   EntrepreneurSkill,
   StaffCandidate,
+  PricingStrategy,
 } from '../types/game';
+import { PRICING_STRATEGIES } from './expansion';
 
 export const INITIAL_MONEY = 500;
 export const INITIAL_REPUTATION = 50;
@@ -1694,9 +1696,12 @@ export function generateDailyOrders(
   purchasedUpgrades: string[] = [],
   activeEvent?: DailyEvent | null,
   unlockedSkills: string[] = [],
-  hiredStaff: string[] = []
+  hiredStaff: string[] = [],
+  pricingStrategy: PricingStrategy = 'equilibrado',
+  marketDominanceBonus = 0
 ): CustomerOrder[] {
   const templates = CUSTOMER_ORDER_TEMPLATES[enterpriseId] || CUSTOMER_ORDER_TEMPLATES['grafica'];
+  const pricing = PRICING_STRATEGIES[pricingStrategy] ?? PRICING_STRATEGIES.equilibrado;
   const hasCorporateTraffic = purchasedUpgrades.includes('upg_mkt_trafego_pago');
   const hasWholesale = purchasedUpgrades.includes('upg_prod_estoque_atacado');
   const hasHelper = purchasedUpgrades.includes('upg_func_ajudante');
@@ -1741,22 +1746,25 @@ export function generateDailyOrders(
     (hasHighTicketSkill ? 1 : 0) +
     (hasLogRoutesSkill ? 1 : 0) +
     (hasLogHubSkill ? 1 : 0) +
-    staffExtraSlots;
-  const maxOrderCap = hasLogHubSkill ? 10 : 8;
+    staffExtraSlots +
+    pricing.extraDailyOrders;
+  const maxOrderCap = (hasLogHubSkill ? 10 : 8) + pricing.extraDailyOrders;
   const dailyCapacity = Math.min(maxOrderCap, baseMax + extraSlots);
   // Gera fila suficiente para preencher toda a capacidade diária (mínimo 3 pedidos)
   const maxOrders = Math.min(maxOrderCap, Math.max(3, dailyCapacity));
 
-  // Soma real do customerDemandBonus das melhorias compradas + Marketing/Franquias passivo
+  // Soma real do customerDemandBonus das melhorias compradas + Marketing/Franquias + Mercado + Preço
   const totalDemandBonus = purchasedUpgrades.reduce((acc, upgId) => {
     const found = BUSINESS_UPGRADES.find((u) => u.id === upgId);
     return acc + (found?.customerDemandBonus ?? 0);
   }, 0);
   const demandMultiplier =
-    1 +
-    totalDemandBonus / 250 +
-    (hasVitrineSkill ? 0.12 : 0) +
-    (hasFranchiseLicenseSkill ? 0.1 : 0);
+    (1 +
+      totalDemandBonus / 250 +
+      (hasVitrineSkill ? 0.12 : 0) +
+      (hasFranchiseLicenseSkill ? 0.1 : 0) +
+      marketDominanceBonus) *
+    pricing.budgetMultiplier;
   const eventBudgetMult = activeEvent?.orderBudgetMultiplier ?? 1;
   const eventSuppliesMult = activeEvent?.suppliesCostMultiplier ?? 1;
   const totalSuppliesDiscount = Math.min(
@@ -1811,11 +1819,21 @@ export function generateDailyOrders(
       id: `ord_${nonce}_${i}_${Math.floor(Math.random() * 1000)}`,
       budget: finalBudget,
       suppliesCost: finalSupplies,
+      minScoreForSuccess: Math.max(
+        45,
+        Math.min(88, tmpl.minScoreForSuccess + pricing.minScoreDelta)
+      ),
       tipMax: Math.max(
         10,
-        Math.round(tmpl.tipMax * BALANCED_ORDER_UNIT_SCALE * levelMultiplier * demandMultiplier)
+        Math.round(
+          tmpl.tipMax *
+            BALANCED_ORDER_UNIT_SCALE *
+            levelMultiplier *
+            demandMultiplier *
+            pricing.tipBonusMultiplier
+        )
       ),
-      repGainOnSuccess: Math.max(1, Math.round(tmpl.repGainOnSuccess * 0.55)),
+      repGainOnSuccess: Math.max(1, Math.round(tmpl.repGainOnSuccess * 0.55) + pricing.repBonusOnSuccess),
       repLossOnFailure: Math.max(1, Math.round(tmpl.repLossOnFailure * 0.65)),
     });
   }

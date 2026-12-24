@@ -6,6 +6,7 @@
 import React, { useEffect, useState } from 'react';
 import { Map as MapIcon, Crosshair, ChevronDown, ChevronUp } from 'lucide-react';
 import { MinimapEntityData } from '../types/graphics';
+import { BRANCH_CATALOG } from '../game/expansion';
 import { sound } from '../services/audio';
 
 interface CityMinimapProps {
@@ -13,6 +14,7 @@ interface CityMinimapProps {
   onPanToWorld: (x: number, z: number) => void;
   onCenterProperty: () => void;
   businessName: string;
+  ownedBranchIds?: string[];
 }
 
 const WORLD_MIN_X = -46;
@@ -43,6 +45,7 @@ export const CityMinimap: React.FC<CityMinimapProps> = ({
   onPanToWorld,
   onCenterProperty,
   businessName,
+  ownedBranchIds = [],
 }) => {
   const [expanded, setExpanded] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
@@ -156,6 +159,25 @@ export const CityMinimap: React.FC<CityMinimapProps> = ({
             <rect x="144" y="14" width="38" height="28" rx="2" fill="#1e293b" stroke="#334155" strokeWidth="1" />
             <rect x="28" y="88" width="44" height="18" rx="2" fill="#1e293b" stroke="#334155" strokeWidth="1" />
             <rect x="122" y="88" width="46" height="18" rx="2" fill="#1e293b" stroke="#334155" strokeWidth="1" />
+
+            {/* Filiais abertas pelo jogador (dourado) */}
+            {BRANCH_CATALOG.filter((b) => ownedBranchIds.includes(b.id)).map((branch) => {
+              const p = worldToSvg(branch.minimapPos.x, branch.minimapPos.z);
+              return (
+                <rect
+                  key={branch.id}
+                  x={p.sx - 6}
+                  y={p.sy - 4.5}
+                  width="12"
+                  height="9"
+                  rx="2"
+                  fill="#f59e0b"
+                  fillOpacity="0.6"
+                  stroke="#fde68a"
+                  strokeWidth="1.2"
+                />
+              );
+            })}
 
             {/* Imóvel do Jogador */}
             <rect

@@ -189,6 +189,7 @@ export interface DayHistoryEntry {
   utilityDeduction?: number;
   wagesDeduction?: number;
   franchiseRoyaltyIncome?: number;
+  branchNetIncome?: number;
   missedLoanCount?: number;
   resultingBalance: number;
   reputationChange?: number;
@@ -248,6 +249,11 @@ export interface GameSaveData {
   unlockedSkills: string[];
   hiredStaff: string[];
   shopLayoutSlots?: string[];
+  pricingStrategy?: PricingStrategy;
+  suppliesStock?: number;
+  ownedBranches?: OwnedBranch[];
+  claimedCampaignChapterIds?: string[];
+  shopCustomization?: ShopCustomization;
   activeOrders: CustomerOrder[];
   activeEventId?: string | null;
   ordersCompletedToday?: number;
@@ -315,4 +321,82 @@ export interface StaffCandidate {
   shirtAccentHex: number;
   skinHex: number;
   hairHex: number;
+}
+
+export type PricingStrategy = 'economico' | 'equilibrado' | 'premium';
+
+export type ShopWallColorId =
+  | 'padrao'
+  | 'areia'
+  | 'ardosia'
+  | 'esmeralda'
+  | 'terracota'
+  | 'azul_noite';
+
+export type ShopAccentColorId =
+  | 'segmento'
+  | 'esmeralda'
+  | 'dourado'
+  | 'azul_ceo'
+  | 'coral'
+  | 'violeta';
+
+export type ShopLightingMoodId = 'natural' | 'quente' | 'galeria' | 'neon';
+
+export type ShopFloorFinishId = 'padrao' | 'marmore' | 'madeira' | 'cimento';
+
+export interface ShopCustomization {
+  wallColor: ShopWallColorId;
+  accentColor: ShopAccentColorId;
+  lightingMood: ShopLightingMoodId;
+  floorFinish: ShopFloorFinishId;
+}
+
+export interface OwnedBranch {
+  id: string;
+  tier: 1 | 2 | 3;
+  openedOnDay: number;
+}
+
+export interface BranchDefinition {
+  id: string;
+  name: string;
+  district: string;
+  description: string;
+  openCost: number;
+  upgradeCostPerTier: number;
+  baseDailyNetProfit: number;
+  marketPowerBonus: number;
+  minStageId: PropertyStageId;
+  minBusinessLevel: 1 | 2 | 3 | 4 | 5;
+  minOwnedBranches: number;
+  minimapPos: { x: number; z: number };
+}
+
+export interface RivalCompetitor {
+  id: string;
+  name: string;
+  specialty: string;
+  basePower: number;
+  pricingPosture: 'agressivo' | 'equilibrado' | 'luxo';
+  tagline: string;
+}
+
+export interface CampaignChapter {
+  id: string;
+  chapterNumber: number;
+  title: string;
+  subtitle: string;
+  goalText: string;
+  rewardMoney: number;
+  rewardReputation: number;
+  badgeTitle?: string;
+}
+
+export interface SupplyPack {
+  id: string;
+  name: string;
+  units: number;
+  baseCost: number;
+  description: string;
 }

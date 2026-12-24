@@ -34,14 +34,19 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
   const fixedDeductions =
     (summary.loanDeduction || 0) + (summary.utilityDeduction || 0) + (summary.wagesDeduction || 0);
   const franchiseRoyalties = summary.franchiseRoyaltyIncome || 0;
+  const branchIncome = summary.branchNetIncome || 0;
   const previousBalance = Math.max(
     0,
-    summary.resultingBalance - summary.financialChange + fixedDeductions - franchiseRoyalties
+    summary.resultingBalance -
+      summary.financialChange +
+      fixedDeductions -
+      franchiseRoyalties -
+      branchIncome
   );
   const nextDayForecast = getNextDayWeather(summary.day);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-xs p-4 sm:p-6 animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-4 sm:p-6">
       <div className="w-full max-w-lg bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl p-6 sm:p-8 flex flex-col gap-5 max-h-[90vh] overflow-y-auto">
         {/* Topo / Selo do Dia */}
         <div className="text-center">
@@ -119,6 +124,15 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
               {Math.abs(summary.financialChange).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
             </span>
           </div>
+
+          {branchIncome > 0 && (
+            <div className="flex items-center justify-between text-xs text-emerald-300">
+              <span>Lucro Líquido das Filiais</span>
+              <span className="font-mono-numbers font-bold">
+                +R$ {branchIncome.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+              </span>
+            </div>
+          )}
 
           {franchiseRoyalties > 0 && (
             <div className="flex items-center justify-between text-xs text-violet-300">

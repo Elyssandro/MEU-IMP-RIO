@@ -94,12 +94,26 @@ const DayHistoryEntrySchema = z.object({
   utilityDeduction: z.number().optional(),
   wagesDeduction: z.number().optional(),
   franchiseRoyaltyIncome: z.number().nonnegative().optional(),
+  branchNetIncome: z.number().nonnegative().optional(),
   missedLoanCount: z.number().int().nonnegative().optional(),
   resultingBalance: z.number(),
   reputationChange: z.number().optional(),
   stageReached: PropertyStageInfoSchema.optional(),
   minigameScore: z.number().optional(),
   minigameBand: z.enum(['ruim', 'bom', 'excelente']).optional(),
+});
+
+const OwnedBranchSchema = z.object({
+  id: z.string().min(1),
+  tier: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  openedOnDay: z.number().int().positive(),
+});
+
+const ShopCustomizationSchema = z.object({
+  wallColor: z.enum(['padrao', 'areia', 'ardosia', 'esmeralda', 'terracota', 'azul_noite']),
+  accentColor: z.enum(['segmento', 'esmeralda', 'dourado', 'azul_ceo', 'coral', 'violeta']),
+  lightingMood: z.enum(['natural', 'quente', 'galeria', 'neon']),
+  floorFinish: z.enum(['padrao', 'marmore', 'madeira', 'cimento']),
 });
 
 const StatsSchema = z.object({
@@ -137,6 +151,11 @@ export const GameSaveSchema = z.object({
   unlockedSkills: z.array(z.string()).default([]),
   hiredStaff: z.array(z.string()).default([]),
   shopLayoutSlots: z.array(z.string()).optional(),
+  pricingStrategy: z.enum(['economico', 'equilibrado', 'premium']).optional(),
+  suppliesStock: z.number().int().nonnegative().optional(),
+  ownedBranches: z.array(OwnedBranchSchema).optional(),
+  claimedCampaignChapterIds: z.array(z.string()).optional(),
+  shopCustomization: ShopCustomizationSchema.optional(),
   activeOrders: z.array(CustomerOrderSchema),
   activeEventId: z.string().nullable().optional(),
   ordersCompletedToday: z.number().int().nonnegative().optional(),
@@ -273,6 +292,28 @@ export function migrateAndValidateSave(raw: unknown): GameSaveData {
       : [],
     shopLayoutSlots: Array.isArray(obj.shopLayoutSlots)
       ? obj.shopLayoutSlots.filter((x): x is string => typeof x === 'string')
+      : undefined,
+    pricingStrategy:
+      obj.pricingStrategy === 'economico' ||
+      obj.pricingStrategy === 'equilibrado' ||
+      obj.pricingStrategy === 'premium'
+        ? obj.pricingStrategy
+        : undefined,
+    suppliesStock:
+      typeof obj.suppliesStock === 'number' && Number.isFinite(obj.suppliesStock) && obj.suppliesStock >= 0
+        ? Math.floor(obj.suppliesStock)
+        : undefined,
+    ownedBranches: Array.isArray(obj.ownedBranches)
+      ? obj.ownedBranches
+          .map((b) => OwnedBranchSchema.safeParse(b))
+          .filter((r) => r.success)
+          .map((r) => r.data)
+      : undefined,
+    claimedCampaignChapterIds: Array.isArray(obj.claimedCampaignChapterIds)
+      ? obj.claimedCampaignChapterIds.filter((x): x is string => typeof x === 'string')
+      : undefined,
+    shopCustomization: ShopCustomizationSchema.safeParse(obj.shopCustomization).success
+      ? ShopCustomizationSchema.parse(obj.shopCustomization)
       : undefined,
     activeOrders:
       parsedOrders.length > 0

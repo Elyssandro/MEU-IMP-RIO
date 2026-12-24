@@ -17,6 +17,7 @@ import {
 } from 'recharts';
 import { GameSaveData } from '../types/game';
 import { computeBusinessBonuses } from '../game/economy';
+import { computeMarketShare, computeTotalDailyBranchIncome } from '../game/expansion';
 import { ENTERPRISES } from '../game/constants';
 import { formatBRL } from '../game/money';
 import { sound } from '../services/audio';
@@ -73,15 +74,29 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({ gameData, onClos
   const [chartTab, setChartTab] = useState<ChartTab>('balance');
 
   const enterprise = ENTERPRISES[gameData.chosenEnterpriseId] || ENTERPRISES.grafica;
+  const marketShare = useMemo(() => computeMarketShare(gameData), [gameData]);
+  const dailyBranchIncome = useMemo(
+    () => computeTotalDailyBranchIncome(gameData.ownedBranches),
+    [gameData.ownedBranches]
+  );
   const bonuses = useMemo(
     () =>
       computeBusinessBonuses(
         gameData.businessLevel || 1,
         gameData.purchasedUpgrades,
         gameData.unlockedSkills,
-        gameData.hiredStaff
+        gameData.hiredStaff,
+        gameData.pricingStrategy,
+        marketShare.demandBonusFromDominance
       ),
-    [gameData.businessLevel, gameData.purchasedUpgrades, gameData.unlockedSkills, gameData.hiredStaff]
+    [
+      gameData.businessLevel,
+      gameData.purchasedUpgrades,
+      gameData.unlockedSkills,
+      gameData.hiredStaff,
+      gameData.pricingStrategy,
+      marketShare.demandBonusFromDominance,
+    ]
   );
 
   // Série cronológica real de saldo para o AreaChart (Recharts)
@@ -127,6 +142,9 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({ gameData, onClos
       }
       if (entry.franchiseRoyaltyIncome) {
         current.receitas += entry.franchiseRoyaltyIncome;
+      }
+      if (entry.branchNetIncome) {
+        current.receitas += entry.branchNetIncome;
       }
       current.despesas +=
         (entry.loanDeduction || 0) + (entry.utilityDeduction || 0) + (entry.wagesDeduction || 0);
@@ -361,7 +379,7 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({ gameData, onClos
               <Sparkles className="w-3.5 h-3.5" />
               <span>Indicadores & Bônus Ativos da Operação</span>
             </span>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
               <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
                 <span className="text-[10px] text-slate-400 block">Qualidade Minigames</span>
                 <strong className="text-sky-300 font-mono-numbers">
@@ -371,7 +389,8 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({ gameData, onClos
               <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
                 <span className="text-[10px] text-slate-400 block">Valor dos Pedidos</span>
                 <strong className="text-emerald-400 font-mono-numbers">
-                  +{Math.round((bonuses.demandMultiplier - 1) * 100)}%
+                  {bonuses.demandMultiplier >= 1 ? '+' : ''}
+                  {Math.round((bonuses.demandMultiplier - 1) * 100)}%
                 </strong>
               </div>
               <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
@@ -384,6 +403,20 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({ gameData, onClos
                 <span className="text-[10px] text-slate-400 block">Capacidade / Dia</span>
                 <strong className="text-white font-mono-numbers">
                   {bonuses.dailyOrderLimit} {bonuses.dailyOrderLimit > 1 ? 'pedidos' : 'pedido'}
+                </strong>
+              </div>
+              <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+                <span className="text-[10px] text-slate-400 block">Filiais / Dia</span>
+                <strong className="text-emerald-300 font-mono-numbers">
+                  +{formatBRL(dailyBranchIncome)}
+                </strong>
+              </div>
+              <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+                <span className="text-[10px] text-slate-400 block">
+                  Mercado (#{marketShare.playerRank})
+                </span>
+                <strong className="text-amber-300 font-mono-numbers">
+                  {marketShare.playerSharePercent}%
                 </strong>
               </div>
               <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
