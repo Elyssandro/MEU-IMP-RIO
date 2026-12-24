@@ -4,7 +4,12 @@
  */
 
 import * as THREE from 'three';
-import { DayPhase, WeatherType } from '../../types/graphics';
+import { DayPhase, TimeCycleSpeed, WeatherType } from '../../types/graphics';
+
+export const WORKDAY_START_HOUR = 7.0;
+export const WORKDAY_END_HOUR = 21.0;
+// 14 horas de expediente (07h -> 21h) percorridas em ~105 segundos na velocidade 1x
+export const BASE_WORKDAY_HOURS_PER_SECOND = (WORKDAY_END_HOUR - WORKDAY_START_HOUR) / 105;
 
 export interface LightingSample {
   skyColor: THREE.Color;
@@ -13,6 +18,10 @@ export interface LightingSample {
   sunColor: THREE.Color;
   sunIntensity: number;
   sunPosition: THREE.Vector3;
+  moonPosition: THREE.Vector3;
+  sunVisibility: number; // 0..1
+  moonVisibility: number; // 0..1
+  starOpacity: number; // 0..1
   hemiSkyColor: THREE.Color;
   hemiGroundColor: THREE.Color;
   hemiIntensity: number;
@@ -20,6 +29,7 @@ export interface LightingSample {
   cloudTint: THREE.Color;
   phase: DayPhase;
   phaseLabel: string;
+  ambientOverlayCss: string;
 }
 
 interface PhaseKeyframe {
@@ -53,22 +63,34 @@ const KEYFRAMES: PhaseKeyframe[] = [
     sky: 0x1e2544,
     fog: 0x222848,
     sunColor: 0xfdba74,
-    sunIntensity: 0.95,
+    sunIntensity: 0.92,
     hemiSky: 0xfecdd3,
     hemiGround: 0x1e293b,
-    hemiIntensity: 0.72,
+    hemiIntensity: 0.7,
     nightFactor: 0.55,
     cloudTint: 0xfde68a,
   },
   {
-    hour: 8.5,
-    sky: 0x254d7a,
-    fog: 0x234670,
+    hour: 7.0,
+    sky: 0x38577f,
+    fog: 0x3c587c,
+    sunColor: 0xfed7aa,
+    sunIntensity: 1.28,
+    hemiSky: 0xfde68a,
+    hemiGround: 0x2a364a,
+    hemiIntensity: 0.9,
+    nightFactor: 0.14,
+    cloudTint: 0xfff1d6,
+  },
+  {
+    hour: 9.5,
+    sky: 0x275382,
+    fog: 0x254b75,
     sunColor: 0xfff5dc,
-    sunIntensity: 1.55,
+    sunIntensity: 1.58,
     hemiSky: 0xbae6fd,
     hemiGround: 0x334155,
-    hemiIntensity: 1.02,
+    hemiIntensity: 1.04,
     nightFactor: 0.0,
     cloudTint: 0xf8fafc,
   },
@@ -85,28 +107,52 @@ const KEYFRAMES: PhaseKeyframe[] = [
     cloudTint: 0xffffff,
   },
   {
-    hour: 17.5,
-    sky: 0x3b2a4a,
-    fog: 0x3b2a4a,
+    hour: 16.5,
+    sky: 0x32527d,
+    fog: 0x364f75,
+    sunColor: 0xfde68a,
+    sunIntensity: 1.52,
+    hemiSky: 0xfef3c7,
+    hemiGround: 0x2b364a,
+    hemiIntensity: 0.96,
+    nightFactor: 0.08,
+    cloudTint: 0xfef3c7,
+  },
+  {
+    hour: 18.0,
+    sky: 0x452c4a,
+    fog: 0x442d4c,
     sunColor: 0xfb923c,
-    sunIntensity: 1.38,
+    sunIntensity: 1.24,
     hemiSky: 0xfdba74,
     hemiGround: 0x1e293b,
-    hemiIntensity: 0.84,
-    nightFactor: 0.32,
+    hemiIntensity: 0.8,
+    nightFactor: 0.42,
     cloudTint: 0xfdba74,
   },
   {
-    hour: 20.0,
-    sky: 0x101a32,
-    fog: 0x101a32,
+    hour: 19.6,
+    sky: 0x15203b,
+    fog: 0x15203b,
     sunColor: 0xa5b4fc,
-    sunIntensity: 0.52,
+    sunIntensity: 0.62,
     hemiSky: 0x4f6d9a,
     hemiGround: 0x0f172a,
-    hemiIntensity: 0.54,
-    nightFactor: 0.92,
+    hemiIntensity: 0.56,
+    nightFactor: 0.84,
     cloudTint: 0x475569,
+  },
+  {
+    hour: 21.0,
+    sky: 0x0d172e,
+    fog: 0x0d172e,
+    sunColor: 0x93c5fd,
+    sunIntensity: 0.46,
+    hemiSky: 0x3b6cb5,
+    hemiGround: 0x0f172a,
+    hemiIntensity: 0.5,
+    nightFactor: 0.96,
+    cloudTint: 0x334155,
   },
   {
     hour: 24.0,
@@ -141,6 +187,30 @@ export function getWeatherLabel(weather: WeatherType): string {
   return 'Céu limpo';
 }
 
+export function getNextDayWeather(day: number): { weather: WeatherType; label: string } {
+  const weather = getWeatherForDay(day + 1);
+  return { weather, label: getWeatherLabel(weather) };
+}
+
+/**
+ * Avança o relógio de expediente continuamente de 07:00 até 21:00 sem reiniciar no mesmo dia.
+ */
+export function advanceWorkdayTime(
+  currentHour: number,
+  delta: number,
+  paused: boolean,
+  speed: TimeCycleSpeed
+): number {
+  const clampedCurrent = Math.min(WORKDAY_END_HOUR, Math.max(WORKDAY_START_HOUR, currentHour));
+  if (paused || delta <= 0 || clampedCurrent >= WORKDAY_END_HOUR) {
+    return clampedCurrent;
+  }
+  return Math.min(
+    WORKDAY_END_HOUR,
+    clampedCurrent + delta * BASE_WORKDAY_HOURS_PER_SECOND * speed
+  );
+}
+
 export function formatSimTime(timeOfDay: number): string {
   const normalized = ((timeOfDay % 24) + 24) % 24;
   const hours = Math.floor(normalized);
@@ -151,15 +221,40 @@ export function formatSimTime(timeOfDay: number): string {
 
 export function getDayPhase(timeOfDay: number): { phase: DayPhase; label: string } {
   const h = ((timeOfDay % 24) + 24) % 24;
-  if (h >= 5 && h < 7.5) return { phase: 'dawn', label: 'Amanhecer' };
-  if (h >= 7.5 && h < 12) return { phase: 'morning', label: 'Manhã' };
-  if (h >= 12 && h < 16.5) return { phase: 'midday', label: 'Tarde' };
-  if (h >= 16.5 && h < 19.5) return { phase: 'sunset', label: 'Entardecer' };
+  if (h >= 5 && h < 8.0) return { phase: 'dawn', label: 'Amanhecer' };
+  if (h >= 8.0 && h < 12) return { phase: 'morning', label: 'Manhã' };
+  if (h >= 12 && h < 16.8) return { phase: 'midday', label: 'Tarde' };
+  if (h >= 16.8 && h < 19.3) return { phase: 'sunset', label: 'Entardecer' };
   return { phase: 'night', label: 'Noite' };
 }
 
+function compute2DOverlayCss(h: number, nightFactor: number, weather: WeatherType): string {
+  // Amanhecer dourado suave
+  if (h >= 6.5 && h < 8.4) {
+    const t = 1 - Math.abs(h - 7.3) / 1.1;
+    const alpha = Math.max(0, Math.min(0.16, t * 0.14));
+    return `rgba(251, 191, 36, ${alpha.toFixed(3)})`;
+  }
+  // Pôr do sol quente
+  if (h >= 16.8 && h < 19.2) {
+    const t = 1 - Math.abs(h - 18.0) / 1.25;
+    const alpha = Math.max(0, Math.min(0.24, t * 0.22));
+    return `rgba(234, 88, 12, ${alpha.toFixed(3)})`;
+  }
+  // Noite azul-profunda legível
+  if (nightFactor > 0.25) {
+    const alpha = Math.min(0.42, (nightFactor - 0.15) * 0.44 + (weather === 'rain' ? 0.06 : 0));
+    return `rgba(7, 14, 34, ${alpha.toFixed(3)})`;
+  }
+  // Dia chuvoso com leve tom frio nublado
+  if (weather === 'rain') {
+    return 'rgba(30, 58, 95, 0.18)';
+  }
+  return 'rgba(0, 0, 0, 0)';
+}
+
 /**
- * Calcula interpolação suave de cores, posição do sol/lua e neblina
+ * Calcula interpolação suave de cores, posição do sol/lua, estrelas e neblina
  * para o horário atual e clima (zero alocação quando `out` é reutilizado).
  */
 export function evaluateEnvironmentLighting(
@@ -189,6 +284,10 @@ export function evaluateEnvironmentLighting(
     sunColor: new THREE.Color(),
     sunIntensity: 1.5,
     sunPosition: new THREE.Vector3(),
+    moonPosition: new THREE.Vector3(),
+    sunVisibility: 1,
+    moonVisibility: 0,
+    starOpacity: 0,
     hemiSkyColor: new THREE.Color(),
     hemiGroundColor: new THREE.Color(),
     hemiIntensity: 0.9,
@@ -196,6 +295,7 @@ export function evaluateEnvironmentLighting(
     cloudTint: new THREE.Color(),
     phase: 'morning',
     phaseLabel: 'Manhã',
+    ambientOverlayCss: 'rgba(0, 0, 0, 0)',
   };
 
   sample.skyColor.copy(_colorA.setHex(prev.sky)).lerp(_colorB.setHex(next.sky), t);
@@ -209,14 +309,32 @@ export function evaluateEnvironmentLighting(
   sample.hemiIntensity = THREE.MathUtils.lerp(prev.hemiIntensity, next.hemiIntensity, t);
   sample.nightFactor = THREE.MathUtils.lerp(prev.nightFactor, next.nightFactor, t);
 
-  // Arco solar suave de leste (+X) para oeste (-X) entre 6h e 18h; lua à noite
-  const isDay = h >= 6 && h <= 18;
-  const arcProgress = isDay ? (h - 6) / 12 : ((h + 6) % 24) / 12;
-  const arcAngle = arcProgress * Math.PI;
-  const sunX = Math.cos(arcAngle) * 34;
-  const sunY = Math.max(12, Math.sin(arcAngle) * 44);
-  const sunZ = 18 + Math.sin(arcAngle) * 6;
+  // Arco solar de leste (+X) para oeste (-X) entre 6h e 18.8h
+  const sunArcProgress = THREE.MathUtils.clamp((h - 6.0) / 12.8, 0, 1);
+  const sunAngle = sunArcProgress * Math.PI;
+  const sunX = Math.cos(sunAngle) * 38;
+  const sunY = Math.max(11, Math.sin(sunAngle) * 44);
+  const sunZ = 18 + Math.sin(sunAngle) * 6;
   sample.sunPosition.set(sunX, sunY, sunZ);
+
+  // Arco lunar emergindo a leste a partir das 18h até a madrugada
+  const moonProgress = h >= 17.5 ? (h - 17.5) / 11.5 : (h + 6.5) / 11.5;
+  const moonAngle = THREE.MathUtils.clamp(moonProgress, 0, 1) * Math.PI;
+  const moonX = Math.cos(moonAngle) * 42;
+  const moonY = Math.max(10, Math.sin(moonAngle) * 36 + 8);
+  const moonZ = -34;
+  sample.moonPosition.set(moonX, moonY, moonZ);
+
+  // Visibilidade suave de sol, lua e estrelas
+  const rawSunVis =
+    h >= 6.0 && h <= 18.8
+      ? THREE.MathUtils.clamp(Math.sin(sunAngle) * 1.45, 0, 1)
+      : 0;
+  sample.sunVisibility = weather === 'rain' ? rawSunVis * 0.25 : rawSunVis;
+  sample.moonVisibility = THREE.MathUtils.clamp((sample.nightFactor - 0.28) / 0.55, 0, 1);
+  const weatherStarMult = weather === 'rain' ? 0.2 : weather === 'breeze' ? 0.85 : 1.0;
+  sample.starOpacity =
+    THREE.MathUtils.clamp((sample.nightFactor - 0.35) / 0.55, 0, 1) * weatherStarMult;
 
   // Modulação sutil para clima (chuva leve escurece e aumenta neblina suavemente)
   if (weather === 'rain') {
@@ -235,6 +353,7 @@ export function evaluateEnvironmentLighting(
   const phaseInfo = getDayPhase(h);
   sample.phase = phaseInfo.phase;
   sample.phaseLabel = phaseInfo.label;
+  sample.ambientOverlayCss = compute2DOverlayCss(h, sample.nightFactor, weather);
 
   return sample;
 }

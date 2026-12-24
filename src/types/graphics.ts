@@ -13,6 +13,7 @@ export type CameraPreset = 'isometric' | 'front' | 'top' | 'third_person' | 'fir
 
 export type WeatherType = 'clear' | 'breeze' | 'rain';
 export type DayPhase = 'dawn' | 'morning' | 'midday' | 'sunset' | 'night';
+export type TimeCycleSpeed = 1 | 2;
 
 export interface EnvironmentSnapshot {
   timeOfDay: number; // 0..24
@@ -21,6 +22,10 @@ export interface EnvironmentSnapshot {
   phaseLabel: string;
   weather: WeatherType;
   weatherLabel: string;
+  nextDayWeather: WeatherType;
+  nextDayWeatherLabel: string;
+  isNight: boolean;
+  isWorkdayEnd: boolean;
   waitingCustomersCount: number;
   hiredEmployeesCount: number;
 }
@@ -29,6 +34,8 @@ export type WorldInteractionAction =
   | 'planner'
   | 'upgrades'
   | 'analytics'
+  | 'skills'
+  | 'staff'
   | 'serve_order'
   | 'end_day';
 
@@ -72,6 +79,9 @@ export interface GraphicsSettings {
   reducedMotion: boolean;
   highContrast: boolean;
   textScale: 'normal' | 'large';
+  weatherEffectsEnabled: boolean;
+  timeCyclePaused: boolean;
+  timeCycleSpeed: TimeCycleSpeed;
 }
 
 export interface RendererSyncState {
@@ -83,11 +93,16 @@ export interface RendererSyncState {
   day: number;
   businessLevel?: 1 | 2 | 3 | 4 | 5;
   purchasedUpgrades?: string[];
+  hiredStaff?: string[];
   reputation?: number;
   activeOrders?: CustomerOrder[];
   ordersCompletedToday?: number;
   dailyOrderLimit?: number;
   reducedMotion?: boolean;
+  weatherEffectsEnabled?: boolean;
+  timeCyclePaused?: boolean;
+  timeCycleSpeed?: TimeCycleSpeed;
+  autoServeByStaff?: boolean;
 }
 
 export interface SceneRendererCallbacks {
@@ -99,6 +114,7 @@ export interface SceneRendererCallbacks {
   onCameraPresetChange?: (preset: CameraPreset) => void;
   onNearbyInteractionChange?: (interaction: NearbyInteraction | null) => void;
   onWorldInteract?: (action: WorldInteractionAction, orderId?: string) => void;
+  onStaffCompleteOrder?: (orderId: string, staffName: string, staffScore: number) => void;
   onEnvironmentChange?: (snapshot: EnvironmentSnapshot) => void;
 }
 

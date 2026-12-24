@@ -7,9 +7,23 @@ import { RestorationActionId, PropertyStageId } from '../types/game';
 import {
   CameraPreset,
   ConcreteGraphicsQuality,
+  EnvironmentSnapshot,
   ISceneRenderer,
   RendererSyncState,
+  TimeCycleSpeed,
+  WeatherType,
 } from '../types/graphics';
+import {
+  advanceWorkdayTime,
+  evaluateEnvironmentLighting,
+  formatSimTime,
+  getNextDayWeather,
+  getWeatherForDay,
+  getWeatherLabel,
+  LightingSample,
+  WORKDAY_END_HOUR,
+  WORKDAY_START_HOUR,
+} from './graphics/environmentCycle';
 
 interface Car {
   x: number;
@@ -53,6 +67,23 @@ export class CityRenderer implements ISceneRenderer {
   public currentStage: PropertyStageId = 1;
   public businessName: string = 'MEU IMPÉRIO';
   public day: number = 1;
+  private purchasedUpgrades: string[] = [];
+  private hiredStaff: string[] = [];
+  private activeOrdersCount = 0;
+  private ordersCompletedToday = 0;
+  private dailyOrderLimit = 1;
+  private reducedMotion = false;
+  private weatherEffectsEnabled = true;
+  private timeCyclePaused = false;
+  private timeCycleSpeed: TimeCycleSpeed = 1;
+
+  // Ciclo Dia/Noite (07:00 -> 21:00) & Clima Leve (Paridade 2D)
+  private timeOfDay = WORKDAY_START_HOUR;
+  private weather: WeatherType = 'clear';
+  private lightingSample: LightingSample = evaluateEnvironmentLighting(WORKDAY_START_HOUR, 'clear');
+  private rainDrops2D: Array<{ x: number; y: number; len: number; speed: number }> = [];
+  private lastEnvEmitAt = 0;
+  private lastEnvKey = '';
 
   // Entidades urbanas animadas
   private cars: Car[] = [];
@@ -60,8 +91,9 @@ export class CityRenderer implements ISceneRenderer {
   private lastTime: number = 0;
   private sparkTimer: number = 0;
 
-  // Callback de clique no imóvel
+  // Callbacks
   public onPropertyClick?: () => void;
+  public onEnvironmentChange?: (snapshot: EnvironmentSnapshot) => void;
 
   // Posição e dimensões do imóvel do jogador no espaço do mundo (World Coordinates)
   public readonly propertyWorld = {
@@ -147,15 +179,84 @@ export class CityRenderer implements ISceneRenderer {
       { x: 810, y: 460, vx: 0, vy: -0.5, color: '#fbbf24', hatColor: '#78350f' },
       { x: 260, y: 495, vx: 0.7, vy: 0, color: '#a78bfa', hatColor: '#4c1d95' },
     ];
+
+    // Gotículas 2D pré-alocadas para chuva leve (Zero GC)
+    this.rainDrops2D = [];
+    for (let i = 0; i < 72; i++) {
+      this.rainDrops2D.push({
+        x: Math.random(),
+        y: Math.random(),
+        len: 10 + Math.random() * 8,
+        speed: 0.75 + Math.random() * 0.45,
+      });
+    }
   }
 
   public syncGameState(state: RendererSyncState): void {
+    const prevDay = this.day;
     this.completedActions = state.completedActions;
     this.specializedActionsCompleted = state.specializedActionsCompleted;
     this.chosenEnterpriseId = state.chosenEnterpriseId;
     this.currentStage = state.currentStage;
     this.businessName = state.businessName;
     this.day = state.day;
+    this.purchasedUpgrades = state.purchasedUpgrades ?? [];
+    this.hiredStaff = state.hiredStaff ?? [];
+    this.activeOrdersCount = state.activeOrders?.length ?? 0;
+    this.ordersCompletedToday = state.ordersCompletedToday ?? 0;
+    this.dailyOrderLimit = state.dailyOrderLimit ?? 1;
+    this.reducedMotion = Boolean(state.reducedMotion);
+    this.weatherEffectsEnabled = state.weatherEffectsEnabled ?? true;
+    this.timeCyclePaused = Boolean(state.timeCyclePaused);
+    this.timeCycleSpeed = state.timeCycleSpeed ?? 1;
+
+    if (prevDay !== this.day) {
+      this.timeOfDay = WORKDAY_START_HOUR;
+    }
+    this.weather = getWeatherForDay(this.day);
+    evaluateEnvironmentLighting(this.timeOfDay, this.weather, this.lightingSample);
+    this.lastEnvKey = '';
+    this.emitEnvironmentSnapshot(true);
+  }
+
+  private emitEnvironmentSnapshot(force = false) {
+    const now = performance.now();
+    const formattedTime = formatSimTime(this.timeOfDay);
+    const nextDay = getNextDayWeather(this.day);
+    const remainingCapacity = Math.max(0, this.dailyOrderLimit - this.ordersCompletedToday);
+    const isShopOpen =
+      this.currentStage >= 5 &&
+      this.specializedActionsCompleted.length > 0 &&
+      remainingCapacity > 0;
+    const waitingCustomersCount = isShopOpen
+      ? Math.min(4, Math.min(this.activeOrdersCount, remainingCapacity))
+      : 0;
+    const hiredEmployeesCount =
+      this.hiredStaff.length +
+      (this.purchasedUpgrades.includes('upg_func_ajudante') ? 1 : 0) +
+      (this.purchasedUpgrades.includes('upg_func_especialista') ? 1 : 0);
+    const isNight = this.lightingSample.nightFactor >= 0.45;
+    const isWorkdayEnd = this.timeOfDay >= WORKDAY_END_HOUR - 0.01;
+    const envKey = `${formattedTime}-${this.lightingSample.phase}-${this.weather}-${nextDay.weather}-${waitingCustomersCount}-${hiredEmployeesCount}-${isWorkdayEnd}`;
+
+    if (envKey !== this.lastEnvKey && (force || now - this.lastEnvEmitAt > 250)) {
+      this.lastEnvKey = envKey;
+      this.lastEnvEmitAt = now;
+      this.onEnvironmentChange?.({
+        timeOfDay: this.timeOfDay,
+        formattedTime,
+        phase: this.lightingSample.phase,
+        phaseLabel: this.lightingSample.phaseLabel,
+        weather: this.weather,
+        weatherLabel: getWeatherLabel(this.weather),
+        nextDayWeather: nextDay.weather,
+        nextDayWeatherLabel: nextDay.label,
+        isNight,
+        isWorkdayEnd,
+        waitingCustomersCount,
+        hiredEmployeesCount,
+      });
+    }
   }
 
   public setCameraPreset(preset: CameraPreset): void {
@@ -249,6 +350,31 @@ export class CityRenderer implements ISceneRenderer {
         if (ped.y < 220) ped.vy = Math.abs(ped.vy);
       }
     }
+
+    // Atualizar relógio de expediente (07:00 -> 21:00) e atmosfera 2D
+    this.timeOfDay = advanceWorkdayTime(
+      this.timeOfDay,
+      delta,
+      this.timeCyclePaused,
+      this.timeCycleSpeed
+    );
+    evaluateEnvironmentLighting(this.timeOfDay, this.weather, this.lightingSample);
+    this.emitEnvironmentSnapshot(false);
+
+    // Atualizar gotículas de chuva leve em 2D
+    if (this.weather === 'rain' && this.weatherEffectsEnabled && !this.reducedMotion) {
+      for (const drop of this.rainDrops2D) {
+        drop.y += drop.speed * delta;
+        drop.x -= drop.speed * 0.16 * delta;
+        if (drop.y > 1.05) {
+          drop.y = -0.05;
+          drop.x = Math.random();
+        }
+        if (drop.x < -0.05) {
+          drop.x = 1.05;
+        }
+      }
+    }
   }
 
   private render() {
@@ -264,8 +390,8 @@ export class CityRenderer implements ISceneRenderer {
 
     ctx.save();
     ctx.setTransform(this.pixelRatio, 0, 0, this.pixelRatio, 0, 0);
-    // Limpar fundo urbano neutro
-    ctx.fillStyle = '#0f172a';
+    // Fundo sincronizado ao tom atmosférico do horário atual
+    ctx.fillStyle = `#${this.lightingSample.skyColor.getHexString()}`;
     ctx.fillRect(0, 0, width, height);
 
     // Transformação da Câmera
@@ -291,6 +417,28 @@ export class CityRenderer implements ISceneRenderer {
     // 6. Mobiliário Urbano e Detalhes (Árvores, Postes de Luz)
     this.renderUrbanProps(ctx);
 
+    ctx.restore();
+
+    // 7. Camada Atmosférica Dia/Noite & Chuva Leve em Espaço de Tela (Paridade 2D)
+    ctx.save();
+    ctx.setTransform(this.pixelRatio, 0, 0, this.pixelRatio, 0, 0);
+    if (this.lightingSample.ambientOverlayCss !== 'rgba(0, 0, 0, 0)') {
+      ctx.fillStyle = this.lightingSample.ambientOverlayCss;
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    if (this.weather === 'rain' && this.weatherEffectsEnabled && !this.reducedMotion) {
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.38)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      for (const drop of this.rainDrops2D) {
+        const sx = drop.x * width;
+        const sy = drop.y * height;
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx - drop.len * 0.25, sy + drop.len);
+      }
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -427,10 +575,21 @@ export class CityRenderer implements ISceneRenderer {
       if (car.direction === 'H') {
         const dirSign = car.vx >= 0 ? 1 : -1;
         ctx.fillRect(-car.length / 4, -car.width / 2 + 2, car.length / 2, car.width - 4);
-        // Faróis
+        // Faróis (intensificam à noite)
         ctx.fillStyle = '#fef08a';
         ctx.fillRect((car.length / 2 - 2) * dirSign, -car.width / 2 + 2, 2 * dirSign, 4);
         ctx.fillRect((car.length / 2 - 2) * dirSign, car.width / 2 - 6, 2 * dirSign, 4);
+        if (this.lightingSample.nightFactor > 0.25) {
+          const beamAlpha = Math.min(0.28, (this.lightingSample.nightFactor - 0.2) * 0.34);
+          ctx.fillStyle = `rgba(254, 249, 195, ${beamAlpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.moveTo((car.length / 2) * dirSign, -car.width / 2 + 3);
+          ctx.lineTo((car.length / 2 + 28) * dirSign, -car.width / 2 - 8);
+          ctx.lineTo((car.length / 2 + 28) * dirSign, car.width / 2 + 8);
+          ctx.lineTo((car.length / 2) * dirSign, car.width / 2 - 3);
+          ctx.closePath();
+          ctx.fill();
+        }
       } else {
         const dirSign = car.vy >= 0 ? 1 : -1;
         ctx.fillRect(-car.width / 2 + 2, -car.length / 4, car.width - 4, car.length / 2);
@@ -438,6 +597,17 @@ export class CityRenderer implements ISceneRenderer {
         ctx.fillStyle = '#fef08a';
         ctx.fillRect(-car.width / 2 + 2, (car.length / 2 - 2) * dirSign, 4, 2 * dirSign);
         ctx.fillRect(car.width / 2 - 6, (car.length / 2 - 2) * dirSign, 4, 2 * dirSign);
+        if (this.lightingSample.nightFactor > 0.25) {
+          const beamAlpha = Math.min(0.28, (this.lightingSample.nightFactor - 0.2) * 0.34);
+          ctx.fillStyle = `rgba(254, 249, 195, ${beamAlpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.moveTo(-car.width / 2 + 3, (car.length / 2) * dirSign);
+          ctx.lineTo(-car.width / 2 - 8, (car.length / 2 + 28) * dirSign);
+          ctx.lineTo(car.width / 2 + 8, (car.length / 2 + 28) * dirSign);
+          ctx.lineTo(car.width / 2 - 3, (car.length / 2) * dirSign);
+          ctx.closePath();
+          ctx.fill();
+        }
       }
       ctx.restore();
     }
@@ -1126,17 +1296,19 @@ export class CityRenderer implements ISceneRenderer {
     ];
 
     for (const lamp of lamps) {
-      // Cone de luz suave
-      const lampGrad = ctx.createRadialGradient(lamp.x, lamp.y, 2, lamp.x, lamp.y, 45);
-      lampGrad.addColorStop(0, 'rgba(253, 224, 71, 0.25)');
+      // Cone de luz intensificado ao entardecer e à noite
+      const lampRadius = 42 + this.lightingSample.nightFactor * 36;
+      const lampAlpha = 0.16 + this.lightingSample.nightFactor * 0.42;
+      const lampGrad = ctx.createRadialGradient(lamp.x, lamp.y, 2, lamp.x, lamp.y, lampRadius);
+      lampGrad.addColorStop(0, `rgba(253, 224, 71, ${lampAlpha.toFixed(3)})`);
       lampGrad.addColorStop(1, 'rgba(253, 224, 71, 0)');
       ctx.fillStyle = lampGrad;
       ctx.beginPath();
-      ctx.arc(lamp.x, lamp.y, 45, 0, Math.PI * 2);
+      ctx.arc(lamp.x, lamp.y, lampRadius, 0, Math.PI * 2);
       ctx.fill();
 
       // Base do poste
-      ctx.fillStyle = '#94a3b8';
+      ctx.fillStyle = this.lightingSample.nightFactor > 0.35 ? '#fef08a' : '#94a3b8';
       ctx.beginPath();
       ctx.arc(lamp.x, lamp.y, 3, 0, Math.PI * 2);
       ctx.fill();

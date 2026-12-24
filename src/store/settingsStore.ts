@@ -12,6 +12,7 @@ import {
   GraphicsSettings,
   RenderMode,
   ResolvedRenderMode,
+  TimeCycleSpeed,
 } from '../types/graphics';
 import { SaveSlotId } from '../services/db';
 import { detectGraphicsCapabilities } from '../game/graphics/compatibility';
@@ -25,6 +26,9 @@ const PersistedSettingsSchema = z.object({
   reducedMotion: z.boolean().default(false),
   highContrast: z.boolean().default(false),
   textScale: z.enum(['normal', 'large']).default('normal'),
+  weatherEffectsEnabled: z.boolean().default(true),
+  timeCyclePaused: z.boolean().default(false),
+  timeCycleSpeed: z.union([z.literal(1), z.literal(2)]).default(1),
   soundEnabled: z.boolean().default(true),
   activeSlotId: z.enum(['slot_1', 'slot_2', 'slot_3']).default('slot_1'),
 });
@@ -44,6 +48,9 @@ function loadPersistedSettings(): PersistedSettings {
     reducedMotion: defaultReduced,
     highContrast: false,
     textScale: 'normal',
+    weatherEffectsEnabled: !defaultReduced,
+    timeCyclePaused: false,
+    timeCycleSpeed: 1,
     soundEnabled: true,
     activeSlotId: 'slot_1',
   };
@@ -92,6 +99,9 @@ interface SettingsState extends GraphicsSettings {
   setReducedMotion: (enabled: boolean) => void;
   setHighContrast: (enabled: boolean) => void;
   setTextScale: (scale: 'normal' | 'large') => void;
+  setWeatherEffectsEnabled: (enabled: boolean) => void;
+  setTimeCyclePaused: (paused: boolean) => void;
+  setTimeCycleSpeed: (speed: TimeCycleSpeed) => void;
   setSoundEnabled: (enabled: boolean) => void;
   setActiveSlotId: (slotId: SaveSlotId) => void;
   setRuntimeState: (
@@ -115,6 +125,9 @@ function extractPersisted(state: SettingsState): PersistedSettings {
     reducedMotion: state.reducedMotion,
     highContrast: state.highContrast,
     textScale: state.textScale,
+    weatherEffectsEnabled: state.weatherEffectsEnabled,
+    timeCyclePaused: state.timeCyclePaused,
+    timeCycleSpeed: state.timeCycleSpeed,
     soundEnabled: state.soundEnabled,
     activeSlotId: state.activeSlotId,
   };
@@ -154,6 +167,18 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setTextScale: (textScale) => {
     set({ textScale });
     applyAccessibilityClasses(get());
+    persistSettings(extractPersisted(get()));
+  },
+  setWeatherEffectsEnabled: (weatherEffectsEnabled) => {
+    set({ weatherEffectsEnabled });
+    persistSettings(extractPersisted(get()));
+  },
+  setTimeCyclePaused: (timeCyclePaused) => {
+    set({ timeCyclePaused });
+    persistSettings(extractPersisted(get()));
+  },
+  setTimeCycleSpeed: (timeCycleSpeed) => {
+    set({ timeCycleSpeed });
     persistSettings(extractPersisted(get()));
   },
   setSoundEnabled: (soundEnabled) => {

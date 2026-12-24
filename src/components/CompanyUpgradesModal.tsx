@@ -10,6 +10,7 @@ import {
   BusinessUpgradeCategory,
 } from '../types/game';
 import { BUSINESS_UPGRADES, BUSINESS_LEVELS } from '../game/constants';
+import { computeBusinessBonuses } from '../game/economy';
 import { sound } from '../services/audio';
 import {
   Sparkles,
@@ -31,6 +32,7 @@ interface CompanyUpgradesModalProps {
   onClose: () => void;
   onPurchaseUpgrade: (upgrade: BusinessUpgrade) => void;
   onUpgradeLevel: (nextLevel: 2 | 3 | 4 | 5, cost: number) => void;
+  onOpenStaff?: () => void;
 }
 
 const CATEGORIES: BusinessUpgradeCategory[] = [
@@ -49,6 +51,7 @@ export const CompanyUpgradesModal: React.FC<CompanyUpgradesModalProps> = ({
   onClose,
   onPurchaseUpgrade,
   onUpgradeLevel,
+  onOpenStaff,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<BusinessUpgradeCategory | 'Todos'>('Todos');
 
@@ -60,6 +63,12 @@ export const CompanyUpgradesModal: React.FC<CompanyUpgradesModalProps> = ({
   const completedOrders = gameData.stats.businessCyclesRun || 0;
   const purchasedCount = gameData.purchasedUpgrades?.length || 0;
   const currentRep = gameData.reputation ?? 50;
+  const bonuses = computeBusinessBonuses(
+    currentLevel,
+    gameData.purchasedUpgrades,
+    gameData.unlockedSkills,
+    gameData.hiredStaff
+  );
 
   const canLevelUp =
     nextLevelInfo !== null &&
@@ -111,11 +120,15 @@ export const CompanyUpgradesModal: React.FC<CompanyUpgradesModalProps> = ({
         {/* Nível da Empresa & Requisitos para Subir de Nível */}
         <div className="p-4 sm:p-5 bg-gradient-to-r from-slate-950 via-slate-900 to-slate-950 border-b border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-400 text-xs font-bold rounded border border-emerald-500/30">
                 NÍVEL {currentLevel}
               </span>
               <h3 className="text-base font-bold text-white">{levelInfo.title}</h3>
+              <span className="text-slate-600" aria-hidden="true">·</span>
+              <span className="text-xs font-semibold text-sky-300 font-mono-numbers">
+                Até {bonuses.dailyOrderLimit} atendimentos/dia
+              </span>
             </div>
             <p className="text-xs text-slate-400 mt-1 max-w-lg">
               {levelInfo.description}
@@ -198,7 +211,34 @@ export const CompanyUpgradesModal: React.FC<CompanyUpgradesModalProps> = ({
         </div>
 
         {/* Grade de Melhorias */}
-        <div className="p-4 sm:p-6 overflow-y-auto flex-1 grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="p-4 sm:p-6 overflow-y-auto flex-1 grid grid-cols-1 md:grid-cols-2 gap-4 content-start">
+          {onOpenStaff && (selectedCategory === 'Todos' || selectedCategory === 'Funcionários') && (
+            <div className="md:col-span-2 p-4 rounded-xl bg-emerald-950/35 border border-emerald-700/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="p-2 rounded-lg bg-emerald-500/20 text-emerald-400 shrink-0">
+                  <Users className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-white">
+                    Contratação de Balconistas e Auxiliares 3D
+                  </h4>
+                  <p className="text-xs text-slate-300 mt-0.5">
+                    Contrate profissionais que atuam ao vivo no balcão e estoque da loja 3D, atendendo a fila de clientes automaticamente.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  sound.playClick();
+                  onOpenStaff();
+                }}
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Abrir Equipe 3D ({gameData.hiredStaff?.length || 0}/4)
+              </button>
+            </div>
+          )}
+
           {filteredUpgrades.map((upg) => {
             const isPurchased = gameData.purchasedUpgrades?.includes(upg.id);
             const levelMet = currentLevel >= upg.minBusinessLevel;

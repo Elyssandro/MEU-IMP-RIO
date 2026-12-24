@@ -3,9 +3,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
-import { GameSaveData, EntrepreneurSkill } from '../types/game';
+import React, { useMemo, useState } from 'react';
+import {
+  EntrepreneurSkill,
+  EntrepreneurSkillCategory,
+  GameSaveData,
+} from '../types/game';
 import { ENTREPRENEUR_SKILLS } from '../game/constants';
+import { computeSkillBonuses } from '../game/economy';
+import { formatBRL } from '../game/money';
+import { sound } from '../services/audio';
 import {
   X,
   CheckCircle2,
@@ -20,79 +27,126 @@ import {
   Megaphone,
   Globe,
   Star,
-  Sparkles,
+  GraduationCap,
 } from 'lucide-react';
-import { sound } from '../services/audio';
 
 interface EntrepreneurSkillsModalProps {
   gameData: GameSaveData;
   onClose: () => void;
-  onUnlockSkill: (skillId: string, cost: number) => void;
+  onUnlockSkill: (skill: EntrepreneurSkill) => void;
 }
 
-const getSkillIcon = (iconName: string) => {
-  switch (iconName) {
-    case 'Calculator': return <Calculator className="w-5 h-5 text-sky-400" />;
-    case 'TrendingUp': return <TrendingUp className="w-5 h-5 text-emerald-400" />;
-    case 'ShieldCheck': return <ShieldCheck className="w-5 h-5 text-indigo-400" />;
-    case 'Handshake': return <Handshake className="w-5 h-5 text-amber-400" />;
-    case 'DollarSign': return <DollarSign className="w-5 h-5 text-emerald-400" />;
-    case 'Award': return <Award className="w-5 h-5 text-purple-400" />;
-    case 'Megaphone': return <Megaphone className="w-5 h-5 text-rose-400" />;
-    case 'Globe': return <Globe className="w-5 h-5 text-sky-400" />;
-    case 'Star': return <Star className="w-5 h-5 text-yellow-400" />;
-    default: return <Award className="w-5 h-5 text-emerald-400" />;
+const BRANCH_META: Record<
+  EntrepreneurSkillCategory,
+  {
+    subtitle: string;
+    accentText: string;
+    activeBorder: string;
+    activeSurface: string;
+    connectorActive: string;
   }
+> = {
+  Administração: {
+    subtitle: 'Eficiência operacional, insumos e controle de caixa',
+    accentText: 'text-sky-400',
+    activeBorder: 'border-sky-500/60',
+    activeSurface: 'bg-sky-950/25',
+    connectorActive: 'bg-sky-500',
+  },
+  Vendas: {
+    subtitle: 'Margem por pedido, gorjetas e capacidade comercial',
+    accentText: 'text-emerald-400',
+    activeBorder: 'border-emerald-500/60',
+    activeSurface: 'bg-emerald-950/25',
+    connectorActive: 'bg-emerald-500',
+  },
+  Marketing: {
+    subtitle: 'Reputação acelerada, atração de clientes e marca forte',
+    accentText: 'text-amber-400',
+    activeBorder: 'border-amber-500/60',
+    activeSurface: 'bg-amber-950/25',
+    connectorActive: 'bg-amber-500',
+  },
 };
+
+const CATEGORIES: EntrepreneurSkillCategory[] = ['Administração', 'Vendas', 'Marketing'];
+
+function renderSkillIcon(iconName: string, active: boolean) {
+  const cls = active ? 'w-4 h-4 text-white' : 'w-4 h-4 text-slate-300';
+  switch (iconName) {
+    case 'Calculator':
+      return <Calculator className={cls} />;
+    case 'TrendingUp':
+      return <TrendingUp className={cls} />;
+    case 'ShieldCheck':
+      return <ShieldCheck className={cls} />;
+    case 'Handshake':
+      return <Handshake className={cls} />;
+    case 'DollarSign':
+      return <DollarSign className={cls} />;
+    case 'Award':
+      return <Award className={cls} />;
+    case 'Megaphone':
+      return <Megaphone className={cls} />;
+    case 'Globe':
+      return <Globe className={cls} />;
+    case 'Star':
+      return <Star className={cls} />;
+    default:
+      return <GraduationCap className={cls} />;
+  }
+}
 
 export const EntrepreneurSkillsModal: React.FC<EntrepreneurSkillsModalProps> = ({
   gameData,
   onClose,
   onUnlockSkill,
 }) => {
-  const [activeTab, setActiveTab] = useState<'Administração' | 'Vendas' | 'Marketing'>('Administração');
-
+  const [branchFilter, setBranchFilter] = useState<EntrepreneurSkillCategory | 'Todas'>('Todas');
   const unlockedIds = gameData.unlockedSkills || [];
+  const unlockedSet = useMemo(() => new Set(unlockedIds), [unlockedIds]);
+  const summary = useMemo(() => computeSkillBonuses(unlockedIds), [unlockedIds]);
 
-  const categories: Array<'Administração' | 'Vendas' | 'Marketing'> = ['Administração', 'Vendas', 'Marketing'];
-
-  const canUnlock = (skill: EntrepreneurSkill) => {
-    if (unlockedIds.includes(skill.id)) return false;
-    // Verificar pré-requisitos
-    for (const preId of skill.prerequisites) {
-      if (!unlockedIds.includes(preId)) return false;
-    }
-    return true;
-  };
-
-  const filteredSkills = ENTREPRENEUR_SKILLS.filter((s) => s.category === activeTab);
-  const unlockedCount = unlockedIds.length;
   const totalSkills = ENTREPRENEUR_SKILLS.length;
+  const unlockedCount = ENTREPRENEUR_SKILLS.filter((s) => unlockedSet.has(s.id)).length;
+
+  const visibleBranches =
+    branchFilter === 'Todas' ? CATEGORIES : CATEGORIES.filter((cat) => cat === branchFilter);
+
+  const canUnlockSkill = (skill: EntrepreneurSkill) => {
+    if (unlockedSet.has(skill.id)) return false;
+    return skill.prerequisites.every((pre) => unlockedSet.has(pre));
+  };
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Árvore de Habilidades do Empreendedor"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4 animate-fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/88 p-3 sm:p-5"
     >
-      <div className="relative w-full max-w-4xl max-h-[90vh] bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+      <div className="relative w-full max-w-6xl max-h-[90vh] bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
         {/* Cabeçalho */}
-        <div className="flex items-center justify-between px-6 py-4 bg-slate-950 border-b border-slate-800">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-emerald-950/60 border border-emerald-800/60 text-emerald-400">
-              <Sparkles className="w-6 h-6" />
-            </div>
-            <div>
-              <h2 className="text-lg font-bold text-white tracking-tight">Árvore de Habilidades do Empreendedor</h2>
-              <p className="text-xs text-slate-400">
-                Desenvolva competências passivas para turbinar seus negócios ({unlockedCount} de {totalSkills} desbloqueadas)
-              </p>
+        <div className="flex items-center justify-between gap-4 px-5 sm:px-6 py-4 bg-slate-950 border-b border-slate-800">
+          <div className="min-w-0">
+            <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+              Árvore de Habilidades do Empreendedor
+            </h2>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 mt-0.5">
+              <span>Melhorias passivas permanentes</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono-numbers text-slate-300">
+                {unlockedCount} de {totalSkills} desbloqueadas
+              </span>
             </div>
           </div>
-          <div className="flex items-center gap-4">
-            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-950/40 border border-emerald-800/40 text-emerald-400 text-xs font-mono font-bold">
-              <span>Saldo: R$ {gameData.money.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+
+          <div className="flex items-center gap-4 shrink-0">
+            <div className="text-right">
+              <span className="block text-[11px] text-slate-400">Caixa Disponível</span>
+              <span className="text-sm sm:text-base font-bold text-emerald-400 font-mono-numbers">
+                {formatBRL(gameData.money)}
+              </span>
             </div>
             <button
               onClick={() => {
@@ -100,149 +154,235 @@ export const EntrepreneurSkillsModal: React.FC<EntrepreneurSkillsModalProps> = (
                 onClose();
               }}
               className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-              aria-label="Fechar"
+              aria-label="Fechar árvore de habilidades"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         </div>
 
-        {/* Abas de Categoria */}
-        <div className="flex border-b border-slate-800 bg-slate-950/60 px-6 pt-2 gap-2">
-          {categories.map((cat) => {
-            const count = ENTREPRENEUR_SKILLS.filter((s) => s.category === cat && unlockedIds.includes(s.id)).length;
-            const total = ENTREPRENEUR_SKILLS.filter((s) => s.category === cat).length;
-            return (
+        {/* Resumo dos Bônus Passivos Ativos + Filtro de Ramo */}
+        <div className="px-5 sm:px-6 py-3 bg-slate-950/60 border-b border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+            <span className="text-slate-400 font-medium">Bônus ativos:</span>
+            <span className="font-mono-numbers text-slate-200">
+              Custos fixos{' '}
+              <strong className={summary.fixedCostDiscountRatio > 0 ? 'text-sky-400' : 'text-slate-500'}>
+                -{Math.round(summary.fixedCostDiscountRatio * 100)}%
+              </strong>
+            </span>
+            <span className="text-slate-700" aria-hidden="true">·</span>
+            <span className="font-mono-numbers text-slate-200">
+              Insumos{' '}
+              <strong className={summary.suppliesDiscountRatio > 0 ? 'text-sky-400' : 'text-slate-500'}>
+                -{Math.round(summary.suppliesDiscountRatio * 100)}%
+              </strong>
+            </span>
+            <span className="text-slate-700" aria-hidden="true">·</span>
+            <span className="font-mono-numbers text-slate-200">
+              Margem{' '}
+              <strong className={summary.netMarginBonusRatio > 0 ? 'text-emerald-400' : 'text-slate-500'}>
+                +{Math.round(summary.netMarginBonusRatio * 100)}%
+              </strong>
+            </span>
+            <span className="text-slate-700" aria-hidden="true">·</span>
+            <span className="font-mono-numbers text-slate-200">
+              Gorjetas{' '}
+              <strong className={summary.tipBonusRatio > 0 ? 'text-emerald-400' : 'text-slate-500'}>
+                +{Math.round(summary.tipBonusRatio * 100)}%
+              </strong>
+            </span>
+            <span className="text-slate-700" aria-hidden="true">·</span>
+            <span className="font-mono-numbers text-slate-200">
+              Reputação{' '}
+              <strong className={summary.reputationGainBonusRatio > 0 ? 'text-amber-400' : 'text-slate-500'}>
+                +{Math.round(summary.reputationGainBonusRatio * 100)}%
+              </strong>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1 p-1 bg-slate-900 border border-slate-800 rounded-lg self-start lg:self-auto">
+            {(['Todas', ...CATEGORIES] as const).map((tab) => (
               <button
-                key={cat}
+                key={tab}
                 onClick={() => {
                   sound.playClick();
-                  setActiveTab(cat);
+                  setBranchFilter(tab);
                 }}
-                className={`flex items-center gap-2 px-5 py-3 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
-                  activeTab === cat
-                    ? 'border-emerald-500 text-emerald-400 bg-slate-900/80'
-                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  branchFilter === tab
+                    ? 'bg-slate-800 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <span>{cat}</span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] bg-slate-800 text-slate-300 font-mono">
-                  {count}/{total}
-                </span>
+                {tab}
               </button>
-            );
-          })}
+            ))}
+          </div>
         </div>
 
-        {/* Corpo da Lista de Habilidades */}
-        <div className="flex-1 overflow-y-auto p-6 grid grid-cols-1 md:grid-cols-2 gap-4">
-          {filteredSkills.map((skill) => {
-            const isUnlocked = unlockedIds.includes(skill.id);
-            const isReady = canUnlock(skill);
-            const hasEnoughMoney = gameData.money >= skill.cost;
-
-            // Verificar nomes dos pré-requisitos para exibição
-            const prereqNames = skill.prerequisites
-              .map((preId) => ENTREPRENEUR_SKILLS.find((s) => s.id === preId)?.name)
-              .filter(Boolean);
+        {/* Grade da Árvore (3 Ramos Conectados em Níveis 1 → 2 → 3) */}
+        <div
+          className={`flex-1 overflow-y-auto p-5 sm:p-6 grid gap-6 ${
+            visibleBranches.length === 1 ? 'grid-cols-1 max-w-2xl mx-auto w-full' : 'grid-cols-1 lg:grid-cols-3'
+          }`}
+        >
+          {visibleBranches.map((category) => {
+            const meta = BRANCH_META[category];
+            const branchSkills = ENTREPRENEUR_SKILLS.filter((s) => s.category === category).sort(
+              (a, b) => a.tier - b.tier
+            );
+            const branchUnlocked = branchSkills.filter((s) => unlockedSet.has(s.id)).length;
 
             return (
-              <div
-                key={skill.id}
-                className={`relative p-5 rounded-xl border flex flex-col justify-between transition-all ${
-                  isUnlocked
-                    ? 'bg-emerald-950/20 border-emerald-700/60 shadow-lg shadow-emerald-950/20'
-                    : isReady
-                    ? 'bg-slate-900/90 border-slate-700 hover:border-emerald-600/60 shadow-md'
-                    : 'bg-slate-950/60 border-slate-800/80 opacity-60'
-                }`}
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-3 mb-3">
-                    <div className="flex items-center gap-3">
-                      <div className={`p-3 rounded-xl border ${isUnlocked ? 'bg-emerald-900/40 border-emerald-600' : 'bg-slate-800 border-slate-700'}`}>
-                        {getSkillIcon(skill.icon)}
-                      </div>
-                      <div>
-                        <h3 className="text-sm font-bold text-white">{skill.name}</h3>
-                        <span className="text-[10px] font-semibold text-emerald-400 font-mono uppercase tracking-wider">
-                          {skill.category}
-                        </span>
-                      </div>
-                    </div>
-                    {isUnlocked ? (
-                      <span className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-900/60 text-emerald-300 border border-emerald-600">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Desbloqueada</span>
-                      </span>
-                    ) : (
-                      <span className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700">
-                        <Lock className="w-3.5 h-3.5" />
-                        <span>Bloqueada</span>
-                      </span>
-                    )}
-                  </div>
-
-                  <p className="text-xs text-slate-300 leading-relaxed mb-3">{skill.description}</p>
-
-                  <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800/80 mb-4">
-                    <span className="block text-[10px] font-semibold text-slate-400 uppercase tracking-wide mb-1">
-                      Efeito Passivo:
-                    </span>
-                    <p className="text-xs font-bold text-emerald-300">{skill.effectText}</p>
-                  </div>
-                </div>
-
-                <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between">
+              <section key={category} className="flex flex-col">
+                <div className="pb-3 mb-4 border-b border-slate-800 flex items-baseline justify-between gap-2">
                   <div>
-                    {!isUnlocked && prereqNames.length > 0 && !isReady && (
-                      <span className="text-[11px] text-amber-400 font-medium">
-                        Requer: {prereqNames.join(', ')}
-                      </span>
-                    )}
-                    {!isUnlocked && isReady && (
-                      <span className="text-[11px] text-slate-400 font-mono">
-                        Custo: <strong className="text-emerald-400">R$ {skill.cost.toLocaleString('pt-BR')}</strong>
-                      </span>
-                    )}
+                    <h3 className={`text-base font-bold ${meta.accentText}`}>{category}</h3>
+                    <p className="text-xs text-slate-400 mt-0.5">{meta.subtitle}</p>
                   </div>
-
-                  {!isUnlocked && (
-                    <button
-                      onClick={() => {
-                        if (isReady && hasEnoughMoney) {
-                          sound.playStageUpgrade();
-                          onUnlockSkill(skill.id, skill.cost);
-                        } else {
-                          sound.playClick();
-                        }
-                      }}
-                      disabled={!isReady || !hasEnoughMoney}
-                      className={`px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                        isReady && hasEnoughMoney
-                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-950/40'
-                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                      }`}
-                    >
-                      <Unlock className="w-3.5 h-3.5" />
-                      <span>{hasEnoughMoney ? 'Desbloquear' : 'Saldo Insuficiente'}</span>
-                    </button>
-                  )}
+                  <span className="text-xs font-mono-numbers font-semibold text-slate-300 shrink-0">
+                    {branchUnlocked}/{branchSkills.length}
+                  </span>
                 </div>
-              </div>
+
+                <div className="flex flex-col">
+                  {branchSkills.map((skill, idx) => {
+                    const isUnlocked = unlockedSet.has(skill.id);
+                    const isReady = canUnlockSkill(skill);
+                    const hasMoney = gameData.money >= skill.cost;
+                    const prereqNames = skill.prerequisites
+                      .map((id) => ENTREPRENEUR_SKILLS.find((s) => s.id === id)?.name)
+                      .filter(Boolean);
+                    const prevUnlocked =
+                      idx > 0 ? unlockedSet.has(branchSkills[idx - 1].id) : false;
+
+                    return (
+                      <React.Fragment key={skill.id}>
+                        {idx > 0 && (
+                          <div className="flex justify-center py-1" aria-hidden="true">
+                            <div
+                              className={`w-0.5 h-6 transition-colors ${
+                                prevUnlocked ? meta.connectorActive : 'bg-slate-800'
+                              }`}
+                            />
+                          </div>
+                        )}
+
+                        <article
+                          className={`p-4 rounded-xl border transition-colors ${
+                            isUnlocked
+                              ? `${meta.activeSurface} ${meta.activeBorder}`
+                              : isReady
+                              ? 'bg-slate-900 border-slate-700 hover:border-slate-500'
+                              : 'bg-slate-950/60 border-slate-800/80 opacity-75'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div
+                                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
+                                  isUnlocked
+                                    ? `${meta.activeBorder} bg-slate-800`
+                                    : 'border-slate-700 bg-slate-800/70'
+                                }`}
+                              >
+                                {renderSkillIcon(skill.icon, isUnlocked)}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                                  <span className="font-mono-numbers">Nível {skill.tier}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span
+                                    className={
+                                      isUnlocked
+                                        ? 'text-emerald-400 font-semibold'
+                                        : isReady
+                                        ? 'text-slate-200 font-medium'
+                                        : 'text-slate-500'
+                                    }
+                                  >
+                                    {isUnlocked ? 'Ativa' : isReady ? 'Disponível' : 'Bloqueada'}
+                                  </span>
+                                </div>
+                                <h4 className="text-sm font-bold text-white leading-snug">
+                                  {skill.name}
+                                </h4>
+                              </div>
+                            </div>
+
+                            {isUnlocked ? (
+                              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-1" />
+                            ) : !isReady ? (
+                              <Lock className="w-4 h-4 text-slate-500 shrink-0 mt-1" />
+                            ) : null}
+                          </div>
+
+                          <p className="text-xs text-slate-300 leading-relaxed mt-2.5">
+                            {skill.description}
+                          </p>
+
+                          <p className={`text-xs font-semibold mt-2.5 ${meta.accentText}`}>
+                            {skill.effectText}
+                          </p>
+
+                          <div className="mt-3.5 pt-3 border-t border-slate-800/80 flex items-center justify-between gap-3">
+                            {isUnlocked ? (
+                              <span className="text-xs font-semibold text-emerald-400">
+                                Passiva ativa no negócio
+                              </span>
+                            ) : !isReady ? (
+                              <span className="text-[11px] text-amber-300/90">
+                                Requer: {prereqNames.join(', ')}
+                              </span>
+                            ) : (
+                              <>
+                                <span className="text-xs font-mono-numbers text-slate-300">
+                                  {formatBRL(skill.cost)}
+                                </span>
+                                <button
+                                  onClick={() => {
+                                    if (hasMoney) {
+                                      sound.playStageUpgrade();
+                                      onUnlockSkill(skill);
+                                    } else {
+                                      sound.playClick();
+                                    }
+                                  }}
+                                  disabled={!hasMoney}
+                                  className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                                    hasMoney
+                                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                                      : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                                  }`}
+                                >
+                                  <Unlock className="w-3.5 h-3.5" />
+                                  <span>{hasMoney ? 'Desbloquear' : 'Saldo insuficiente'}</span>
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </article>
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
+              </section>
             );
           })}
         </div>
 
-        {/* Rodapé informativo */}
-        <div className="px-6 py-3 bg-slate-950 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
-          <span>💡 Habilidades passivas aplicam-se automaticamente após o desbloqueio.</span>
+        {/* Rodapé */}
+        <div className="px-5 sm:px-6 py-3 bg-slate-950 border-t border-slate-800 flex items-center justify-between gap-4 text-xs text-slate-400">
+          <span>
+            Todos os bônus passivos se acumulam com o nível da empresa, melhorias e equipe contratada.
+          </span>
           <button
             onClick={() => {
               sound.playClick();
               onClose();
             }}
-            className="px-4 py-2 text-xs font-bold text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
+            className="px-4 py-2 text-xs font-bold text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             Fechar
           </button>

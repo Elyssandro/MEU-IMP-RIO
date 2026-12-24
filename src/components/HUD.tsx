@@ -35,6 +35,10 @@ import {
   CloudRain,
   Wind,
   Users,
+  UserPlus,
+  Pause,
+  Play,
+  GraduationCap,
 } from 'lucide-react';
 import { sound } from '../services/audio';
 import {
@@ -42,6 +46,7 @@ import {
   EnvironmentSnapshot,
   NearbyInteraction,
   ResolvedRenderMode,
+  TimeCycleSpeed,
   WorldInteractionAction,
 } from '../types/graphics';
 
@@ -54,6 +59,8 @@ interface HUDProps {
   onOpenDailyPlanner: () => void;
   onOpenEnterprises: () => void;
   onOpenUpgrades?: () => void;
+  onOpenSkills?: () => void;
+  onOpenStaff?: () => void;
   onOpenAnalytics: () => void;
   onOpenSettings: () => void;
   onOpenHelp: () => void;
@@ -72,6 +79,10 @@ interface HUDProps {
   activeRenderMode: ResolvedRenderMode;
   soundEnabled: boolean;
   onToggleSound: () => void;
+  timeCyclePaused?: boolean;
+  timeCycleSpeed?: TimeCycleSpeed;
+  onToggleTimeCyclePaused?: () => void;
+  onToggleTimeCycleSpeed?: () => void;
 }
 
 export const HUD: React.FC<HUDProps> = ({
@@ -82,6 +93,8 @@ export const HUD: React.FC<HUDProps> = ({
   dailyOrderLimit,
   onOpenDailyPlanner,
   onOpenUpgrades,
+  onOpenSkills,
+  onOpenStaff,
   onOpenAnalytics,
   onOpenSettings,
   onOpenHelp,
@@ -100,6 +113,10 @@ export const HUD: React.FC<HUDProps> = ({
   activeRenderMode,
   soundEnabled,
   onToggleSound,
+  timeCyclePaused = false,
+  timeCycleSpeed = 1,
+  onToggleTimeCyclePaused,
+  onToggleTimeCycleSpeed,
 }) => {
   const currentStage = PROPERTY_STAGES[gameData.currentStageId];
   const progressPercent = Math.round((gameData.completedActions.length / 8) * 100);
@@ -239,8 +256,38 @@ export const HUD: React.FC<HUDProps> = ({
               className="hidden sm:flex items-center gap-1.5 px-2.5 py-2 text-xs font-bold text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-700/80 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <BarChart3 className="w-4 h-4 text-emerald-400" />
-              <span className="hidden xl:inline">Relatório</span>
+              <span className="hidden 2xl:inline">Relatório</span>
             </button>
+
+            {onOpenSkills && (
+              <button
+                onClick={() => {
+                  sound.playClick();
+                  onOpenSkills();
+                }}
+                title="Árvore de Habilidades do Empreendedor (K)"
+                className="hidden sm:flex items-center gap-1.5 px-2.5 py-2 text-xs font-bold text-amber-200 bg-slate-900 hover:bg-slate-800 border border-amber-700/50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <GraduationCap className="w-4 h-4 text-amber-400" />
+                <span className="hidden md:inline">Habilidades</span>
+              </button>
+            )}
+
+            {onOpenStaff && (
+              <button
+                onClick={() => {
+                  sound.playClick();
+                  onOpenStaff();
+                }}
+                title="Contratar Funcionários: Balconistas e Auxiliares 3D (U)"
+                className="hidden sm:flex items-center gap-1.5 px-2.5 py-2 text-xs font-bold text-emerald-200 bg-slate-900 hover:bg-slate-800 border border-emerald-700/50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <UserPlus className="w-4 h-4 text-emerald-400" />
+                <span className="hidden sm:inline">
+                  Funcionários{(gameData.hiredStaff?.length || 0) > 0 ? ` (${gameData.hiredStaff!.length})` : ''}
+                </span>
+              </button>
+            )}
 
             {onOpenUpgrades && (
               <button
@@ -248,10 +295,11 @@ export const HUD: React.FC<HUDProps> = ({
                   sound.playClick();
                   onOpenUpgrades();
                 }}
-                className="relative hidden sm:flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-sky-300 bg-sky-950/60 hover:bg-sky-900/60 border border-sky-700/60 rounded-lg shadow-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                title="Melhorias e Evolução da Empresa"
+                className="relative hidden sm:flex items-center gap-1.5 px-2.5 py-2 text-xs font-bold text-sky-300 bg-sky-950/60 hover:bg-sky-900/60 border border-sky-700/60 rounded-lg shadow-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Layers className="w-4 h-4 text-sky-400" />
-                <span>Melhorias</span>
+                <span className="hidden xl:inline">Melhorias</span>
                 {canLevelUp && (
                   <span
                     title="Evolução de nível disponível!"
@@ -310,12 +358,34 @@ export const HUD: React.FC<HUDProps> = ({
           </span>
           <span className="text-slate-700">·</span>
           <span className="whitespace-nowrap text-emerald-300">Nv. {gameData.businessLevel || 1}</span>
+          {onOpenSkills && (
+            <button
+              onClick={() => {
+                sound.playClick();
+                onOpenSkills();
+              }}
+              className="sm:hidden text-amber-300 font-bold underline cursor-pointer shrink-0"
+            >
+              Habilidades
+            </button>
+          )}
+          {onOpenStaff && (
+            <button
+              onClick={() => {
+                sound.playClick();
+                onOpenStaff();
+              }}
+              className="sm:hidden text-emerald-300 font-bold underline cursor-pointer shrink-0"
+            >
+              Funcionários
+            </button>
+          )}
           <button
             onClick={() => {
               sound.playClick();
               onOpenAnalytics();
             }}
-            className="sm:hidden text-emerald-400 font-bold underline cursor-pointer shrink-0"
+            className="sm:hidden text-sky-300 font-bold underline cursor-pointer shrink-0"
           >
             Relatório
           </button>
@@ -332,14 +402,17 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
       )}
 
-      {/* Painel Compacto de Clima, Horário Real, Fila de Clientes & Eventos */}
-      <div className="absolute left-3 sm:left-6 top-24 lg:top-16 z-20 flex flex-col gap-2 max-w-md pointer-events-none">
-        {activeRenderMode === '3d' && environmentSnapshot && (
-          <div className="pointer-events-auto inline-flex items-center gap-2.5 self-start px-3 py-1.5 rounded-lg bg-slate-950/92 border border-slate-800 text-[11px] text-slate-200 shadow-lg">
-            <span className="inline-flex items-center gap-1.5 font-mono-numbers font-semibold text-slate-100">
+      {/* Painel Compacto de Clima, Horário Real (07h-21h), Fila de Clientes & Eventos */}
+      <div className="absolute left-3 sm:left-6 top-24 lg:top-16 z-20 flex flex-col gap-2 max-w-[94vw] sm:max-w-lg pointer-events-none">
+        {environmentSnapshot && (
+          <div className="pointer-events-auto inline-flex flex-wrap items-center gap-2 self-start px-3 py-1.5 rounded-lg bg-slate-950/92 border border-slate-800 text-[11px] text-slate-200 shadow-lg">
+            <span
+              className="inline-flex items-center gap-1.5 font-mono-numbers font-semibold text-slate-100 whitespace-nowrap"
+              title={`${environmentSnapshot.phaseLabel} · Previsão amanhã: ${environmentSnapshot.nextDayWeatherLabel}`}
+            >
               {environmentSnapshot.weather === 'rain' ? (
                 <CloudRain className="w-3.5 h-3.5 text-sky-400" />
-              ) : environmentSnapshot.phase === 'night' ? (
+              ) : environmentSnapshot.isNight ? (
                 <Moon className="w-3.5 h-3.5 text-indigo-300" />
               ) : environmentSnapshot.weather === 'breeze' ? (
                 <Wind className="w-3.5 h-3.5 text-teal-300" />
@@ -348,12 +421,51 @@ export const HUD: React.FC<HUDProps> = ({
               )}
               <span>{environmentSnapshot.formattedTime}</span>
             </span>
+
             <span className="text-slate-600" aria-hidden="true">·</span>
-            <span className="text-slate-300">{environmentSnapshot.weatherLabel}</span>
+            <span className="text-slate-300 whitespace-nowrap">
+              {environmentSnapshot.weatherLabel}
+            </span>
+
+            {onToggleTimeCyclePaused && onToggleTimeCycleSpeed && (
+              <div className="inline-flex items-center gap-1 pl-1 ml-0.5 border-l border-slate-800">
+                <button
+                  onClick={() => {
+                    sound.playClick();
+                    onToggleTimeCyclePaused();
+                  }}
+                  title={timeCyclePaused ? 'Retomar relógio do expediente' : 'Pausar relógio do expediente'}
+                  aria-label={timeCyclePaused ? 'Retomar relógio do expediente' : 'Pausar relógio do expediente'}
+                  className={`p-1 rounded transition-colors cursor-pointer ${
+                    timeCyclePaused
+                      ? 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                  }`}
+                >
+                  {timeCyclePaused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
+                </button>
+                <button
+                  onClick={() => {
+                    sound.playClick();
+                    onToggleTimeCycleSpeed();
+                  }}
+                  title="Alternar velocidade do ciclo dia e noite (1x / 2x)"
+                  aria-label={`Velocidade do relógio ${timeCycleSpeed}x`}
+                  className={`px-1.5 py-0.5 rounded font-mono-numbers text-[10px] font-bold transition-colors cursor-pointer ${
+                    timeCycleSpeed === 2
+                      ? 'bg-emerald-600/30 text-emerald-300 hover:bg-emerald-600/40'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                  }`}
+                >
+                  {timeCycleSpeed}x
+                </button>
+              </div>
+            )}
+
             {environmentSnapshot.waitingCustomersCount > 0 && (
               <>
                 <span className="text-slate-600" aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1 font-bold text-emerald-400">
+                <span className="inline-flex items-center gap-1 font-bold text-emerald-400 whitespace-nowrap">
                   <Users className="w-3.5 h-3.5" />
                   <span>
                     {environmentSnapshot.waitingCustomersCount}{' '}
@@ -365,7 +477,7 @@ export const HUD: React.FC<HUDProps> = ({
             {environmentSnapshot.hiredEmployeesCount > 0 && (
               <>
                 <span className="text-slate-600" aria-hidden="true">·</span>
-                <span className="text-sky-300 font-semibold">
+                <span className="text-sky-300 font-semibold whitespace-nowrap">
                   {environmentSnapshot.hiredEmployeesCount}{' '}
                   {environmentSnapshot.hiredEmployeesCount === 1 ? 'funcionário' : 'funcionários'}
                 </span>

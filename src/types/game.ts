@@ -245,6 +245,7 @@ export interface GameSaveData {
   businessLevel: 1 | 2 | 3 | 4 | 5;
   purchasedUpgrades: string[];
   unlockedSkills: string[];
+  hiredStaff: string[];
   activeOrders: CustomerOrder[];
   activeEventId?: string | null;
   ordersCompletedToday?: number;
@@ -272,13 +273,39 @@ export interface CameraState {
   zoom: number;
 }
 
+export type EntrepreneurSkillCategory = 'Administração' | 'Vendas' | 'Marketing';
+
 export interface EntrepreneurSkill {
   id: string;
-  category: 'Administração' | 'Vendas' | 'Marketing';
+  category: EntrepreneurSkillCategory;
+  tier: 1 | 2 | 3;
   name: string;
   description: string;
   cost: number;
   prerequisites: string[];
   icon: string;
   effectText: string;
+}
+
+export type StaffRole = 'balconista' | 'auxiliar';
+
+export interface StaffCandidate {
+  id: string;
+  name: string;
+  role: StaffRole;
+  roleTitle: string;
+  description: string;
+  workstationLabel: string;
+  hiringCost: number;
+  dailySalary: number;
+  minBusinessLevel: 1 | 2 | 3 | 4 | 5;
+  benefits: string;
+  qualityBonus: number;
+  extraDailyOrders: number;
+  tipBonusRatio: number;
+  suppliesDiscountRatio: number;
+  wasteReductionRatio: number;
+  shirtAccentHex: number;
+  skinHex: number;
+  hairHex: number;
 }

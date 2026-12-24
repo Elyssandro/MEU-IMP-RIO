@@ -15,6 +15,7 @@ import {
   NearbyInteraction,
   RendererSyncState,
   SceneRendererCallbacks,
+  TimeCycleSpeed,
   WeatherType,
 } from '../types/graphics';
 import {
@@ -56,11 +57,15 @@ import {
   createTrashBin,
 } from './graphics/worldModels';
 import {
+  advanceWorkdayTime,
   evaluateEnvironmentLighting,
   formatSimTime,
+  getNextDayWeather,
   getWeatherForDay,
   getWeatherLabel,
   LightingSample,
+  WORKDAY_END_HOUR,
+  WORKDAY_START_HOUR,
 } from './graphics/environmentCycle';
 import { ShopActorsManager } from './graphics/shopActors';
 
@@ -110,7 +115,7 @@ const ENTERPRISE_THEME: Record<EnterpriseId, { hex: number; css: string; awningC
 };
 
 const RAIN_DROP_COUNT = 160;
-const SIM_HOURS_PER_SECOND = 0.16;
+const STAR_COUNT = 140;
 
 export interface CityRenderer3DOptions {
   quality?: ConcreteGraphicsQuality;
@@ -178,11 +183,16 @@ export class CityRenderer3D implements ISceneRenderer {
   public day: number = 1;
   public businessLevel: 1 | 2 | 3 | 4 | 5 = 1;
   public purchasedUpgrades: string[] = [];
+  public hiredStaff: string[] = [];
   public reputation: number = 50;
   private activeOrders: CustomerOrder[] = [];
   private ordersCompletedToday = 0;
   private dailyOrderLimit = 1;
   private reducedMotion = false;
+  private weatherEffectsEnabled = true;
+  private timeCyclePaused = false;
+  private timeCycleSpeed: TimeCycleSpeed = 1;
+  private autoServeByStaff = true;
   private lastPropertySignature = '';
   private lastMilestoneScore = -1;
 
@@ -207,10 +217,22 @@ export class CityRenderer3D implements ISceneRenderer {
   private interiorLight: THREE.PointLight | null = null;
   private hoverOutlineMesh: THREE.LineSegments | null = null;
 
-  // Ciclo Dia/Noite & Clima Leve em Tempo Real
-  private timeOfDay = 9.0; // Começa às 09:00
+  // Ciclo Dia/Noite (07:00 -> 21:00) & Clima Leve em Tempo Real
+  private timeOfDay = WORKDAY_START_HOUR;
   private weather: WeatherType = 'clear';
-  private lightingSample: LightingSample = evaluateEnvironmentLighting(9.0, 'clear');
+  private lightingSample: LightingSample = evaluateEnvironmentLighting(WORKDAY_START_HOUR, 'clear');
+  private hasInitializedAtmosphere = false;
+  private dampedNightFactor = 0.14;
+  private sunVisual: THREE.Group | null = null;
+  private sunCoreMat: THREE.MeshBasicMaterial | null = null;
+  private sunHaloMat: THREE.MeshBasicMaterial | null = null;
+  private moonVisual: THREE.Group | null = null;
+  private moonCoreMat: THREE.MeshBasicMaterial | null = null;
+  private moonHaloMat: THREE.MeshBasicMaterial | null = null;
+  private starField: THREE.Points | null = null;
+  private starMat: THREE.PointsMaterial | null = null;
+  private lampGlowMat: THREE.MeshBasicMaterial | null = null;
+  private carBeamMat: THREE.MeshBasicMaterial | null = null;
   private cloudGroups: THREE.Group[] = [];
   private cloudMat: THREE.MeshStandardMaterial | null = null;
   private rainLines: THREE.LineSegments | null = null;
@@ -571,8 +593,109 @@ export class CityRenderer3D implements ISceneRenderer {
     }
   };
 
-  // --- Céu Dinâmico, Nuvens Estilizadas e Chuva Leve ---
+  // --- Céu Dinâmico (Sol, Lua, Estrelas), Nuvens Estilizadas e Chuva Leve ---
   private buildSkyAndWeather() {
+    // 1. Sol estilizado (núcleo + halo suave sem sofrer neblina)
+    this.sunVisual = new THREE.Group();
+    this.sunCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.95,
+      fog: false,
+      depthWrite: false,
+    });
+    this.sunHaloMat = new THREE.MeshBasicMaterial({
+      color: 0xfdba74,
+      transparent: true,
+      opacity: 0.28,
+      fog: false,
+      depthWrite: false,
+    });
+    const sunCore = new THREE.Mesh(
+      this.pool.getGeometry('sky_sun_core', () => new THREE.SphereGeometry(2.7, 16, 12)),
+      this.sunCoreMat
+    );
+    const sunHalo = new THREE.Mesh(
+      this.pool.getGeometry('sky_sun_halo', () => new THREE.SphereGeometry(4.5, 16, 12)),
+      this.sunHaloMat
+    );
+    this.sunVisual.add(sunCore, sunHalo);
+    this.skyWeatherGroup.add(this.sunVisual);
+
+    // 2. Lua estilizada (núcleo prateado + halo frio)
+    this.moonVisual = new THREE.Group();
+    this.moonCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0,
+      fog: false,
+      depthWrite: false,
+    });
+    this.moonHaloMat = new THREE.MeshBasicMaterial({
+      color: 0x93c5fd,
+      transparent: true,
+      opacity: 0,
+      fog: false,
+      depthWrite: false,
+    });
+    const moonCore = new THREE.Mesh(
+      this.pool.getGeometry('sky_moon_core', () => new THREE.SphereGeometry(2.0, 16, 12)),
+      this.moonCoreMat
+    );
+    const moonHalo = new THREE.Mesh(
+      this.pool.getGeometry('sky_moon_halo', () => new THREE.SphereGeometry(3.4, 16, 12)),
+      this.moonHaloMat
+    );
+    this.moonVisual.add(moonCore, moonHalo);
+    this.moonVisual.visible = false;
+    this.skyWeatherGroup.add(this.moonVisual);
+
+    // 3. Campo de estrelas (1 único draw call com pontos determinísticos)
+    const starPositions = new Float32Array(STAR_COUNT * 3);
+    for (let i = 0; i < STAR_COUNT; i++) {
+      const seedA = ((i * 2654435761) >>> 0) / 4294967295;
+      const seedB = (((i + 17) * 2246822519) >>> 0) / 4294967295;
+      const theta = seedA * Math.PI * 2;
+      const elevation = 0.22 + seedB * 1.1; // Sempre acima do horizonte
+      const radius = 82;
+      const horiz = Math.cos(elevation) * radius;
+      starPositions[i * 3] = Math.cos(theta) * horiz;
+      starPositions[i * 3 + 1] = Math.sin(elevation) * radius + 4;
+      starPositions[i * 3 + 2] = Math.sin(theta) * horiz;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    this.starMat = new THREE.PointsMaterial({
+      color: 0xf8fafc,
+      size: 0.72,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0,
+      fog: false,
+      depthWrite: false,
+    });
+    this.starField = new THREE.Points(starGeo, this.starMat);
+    this.starField.visible = false;
+    this.skyWeatherGroup.add(this.starField);
+
+    // Referência aos materiais compartilhados de postes e faróis para modulação noturna
+    this.lampGlowMat = this.pool.getBasicMaterial('lamp_glow_halo', {
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    this.carBeamMat = this.pool.getBasicMaterial('car_headlight_beam', {
+      color: 0xfef9c3,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    // 4. Nuvens low-poly suaves
     this.cloudMat = this.pool.getStandardMaterial('sky_cloud_mat', {
       color: 0xf8fafc,
       roughness: 0.95,
@@ -610,7 +733,7 @@ export class CityRenderer3D implements ISceneRenderer {
       this.cloudGroups.push(cloud);
     }
 
-    // Chuva estilizada em 1 único draw call (LineSegments)
+    // 5. Chuva estilizada em 1 único draw call (LineSegments)
     const positions = new Float32Array(RAIN_DROP_COUNT * 2 * 3);
     for (let i = 0; i < RAIN_DROP_COUNT; i++) {
       const rx = (Math.random() - 0.5) * 46;
@@ -638,56 +761,128 @@ export class CityRenderer3D implements ISceneRenderer {
   }
 
   private applyEnvironmentVisuals(delta: number) {
-    if (!this.reducedMotion && delta > 0) {
-      this.timeOfDay = (this.timeOfDay + delta * SIM_HOURS_PER_SECOND) % 24;
+    if (delta > 0) {
+      this.timeOfDay = advanceWorkdayTime(
+        this.timeOfDay,
+        delta,
+        this.timeCyclePaused,
+        this.timeCycleSpeed
+      );
     }
+    this.shopActors.setWorkdayEnd(this.timeOfDay >= WORKDAY_END_HOUR - 0.5);
 
     const sample = evaluateEnvironmentLighting(this.timeOfDay, this.weather, this.lightingSample);
+    const snap = !this.hasInitializedAtmosphere || delta <= 0;
+    const smoothFactor = snap ? 1 : 1 - Math.exp(-3.2 * delta);
+    this.hasInitializedAtmosphere = true;
+
+    this.dampedNightFactor = snap
+      ? sample.nightFactor
+      : THREE.MathUtils.damp(this.dampedNightFactor, sample.nightFactor, 3.2, delta);
 
     if (this.scene.background instanceof THREE.Color) {
-      this.scene.background.copy(sample.skyColor);
+      this.scene.background.lerp(sample.skyColor, smoothFactor);
     } else {
       this.scene.background = sample.skyColor.clone();
     }
     if (this.scene.fog instanceof THREE.FogExp2) {
-      this.scene.fog.color.copy(sample.fogColor);
-      this.scene.fog.density = sample.fogDensity;
+      this.scene.fog.color.lerp(sample.fogColor, smoothFactor);
+      this.scene.fog.density = snap
+        ? sample.fogDensity
+        : THREE.MathUtils.damp(this.scene.fog.density, sample.fogDensity, 3.0, delta);
     }
 
     if (this.sunLight) {
-      this.sunLight.color.copy(sample.sunColor);
-      this.sunLight.intensity = sample.sunIntensity;
-      this.sunLight.position.copy(sample.sunPosition);
+      this.sunLight.color.lerp(sample.sunColor, smoothFactor);
+      this.sunLight.intensity = snap
+        ? sample.sunIntensity
+        : THREE.MathUtils.damp(this.sunLight.intensity, sample.sunIntensity, 3.2, delta);
+      if (snap) {
+        this.sunLight.position.copy(sample.sunPosition);
+      } else {
+        this.sunLight.position.lerp(sample.sunPosition, smoothFactor);
+      }
     }
     if (this.hemiLight) {
-      this.hemiLight.color.copy(sample.hemiSkyColor);
-      this.hemiLight.groundColor.copy(sample.hemiGroundColor);
-      this.hemiLight.intensity = sample.hemiIntensity;
+      this.hemiLight.color.lerp(sample.hemiSkyColor, smoothFactor);
+      this.hemiLight.groundColor.lerp(sample.hemiGroundColor, smoothFactor);
+      this.hemiLight.intensity = snap
+        ? sample.hemiIntensity
+        : THREE.MathUtils.damp(this.hemiLight.intensity, sample.hemiIntensity, 3.2, delta);
     }
+
+    // Posicionar e modular Sol, Lua e Estrelas
+    if (this.sunVisual && this.sunCoreMat && this.sunHaloMat) {
+      const sunVis = sample.sunVisibility;
+      this.sunVisual.visible = sunVis > 0.02;
+      if (this.sunVisual.visible) {
+        this.sunVisual.position.set(
+          sample.sunPosition.x * 1.65,
+          Math.max(10, sample.sunPosition.y * 1.15),
+          -48
+        );
+        this.sunCoreMat.color.copy(sample.sunColor);
+        this.sunCoreMat.opacity = 0.95 * sunVis;
+        this.sunHaloMat.opacity = 0.28 * sunVis;
+      }
+    }
+
+    if (this.moonVisual && this.moonCoreMat && this.moonHaloMat) {
+      const moonVis = sample.moonVisibility;
+      this.moonVisual.visible = moonVis > 0.02;
+      if (this.moonVisual.visible) {
+        this.moonVisual.position.set(
+          sample.moonPosition.x * 1.45,
+          sample.moonPosition.y * 1.15,
+          -52
+        );
+        this.moonCoreMat.opacity = 0.92 * moonVis;
+        this.moonHaloMat.opacity = 0.24 * moonVis;
+      }
+    }
+
+    if (this.starField && this.starMat) {
+      const targetStarOpacity = sample.starOpacity;
+      this.starField.visible = targetStarOpacity > 0.02;
+      if (this.starField.visible) {
+        const twinkle = this.reducedMotion ? 1 : 0.92 + Math.sin(this.clock.elapsedTime * 1.6) * 0.08;
+        this.starMat.opacity = targetStarOpacity * twinkle;
+      }
+    }
+
+    // Acendimento progressivo dos postes públicos, interior e faróis dos veículos
     if (this.streetLampLight) {
-      // Postes acendem suavemente ao entardecer e à noite
-      this.streetLampLight.intensity = 0.45 + sample.nightFactor * 2.1;
+      this.streetLampLight.intensity = 0.35 + this.dampedNightFactor * 2.4;
+    }
+    if (this.lampGlowMat) {
+      this.lampGlowMat.opacity = THREE.MathUtils.clamp((this.dampedNightFactor - 0.15) * 0.34, 0, 0.28);
+    }
+    if (this.carBeamMat) {
+      this.carBeamMat.opacity = THREE.MathUtils.clamp((this.dampedNightFactor - 0.2) * 0.32, 0, 0.24);
     }
     if (this.interiorLight) {
       const hasElectricity = this.completedActions.includes('consertar_eletricidade');
       const baseInt = hasElectricity ? 2.4 + (this.businessLevel - 1) * 0.35 : 0.75;
-      this.interiorLight.intensity = baseInt + sample.nightFactor * (hasElectricity ? 1.15 : 0.25);
-    }
-    if (this.cloudMat) {
-      this.cloudMat.color.copy(sample.cloudTint);
-      this.cloudMat.opacity = this.weather === 'rain' ? 0.92 : this.weather === 'breeze' ? 0.85 : 0.68;
+      this.interiorLight.intensity = baseInt + this.dampedNightFactor * (hasElectricity ? 1.25 : 0.28);
     }
 
-    // Deriva suave das nuvens
-    const windSpeed = this.reducedMotion
-      ? 0
-      : this.weather === 'rain'
-      ? 2.2
-      : this.weather === 'breeze'
-      ? 1.8
-      : 0.75;
-    if (windSpeed > 0 && delta > 0) {
-      for (const cloud of this.cloudGroups) {
+    // Nuvens estilizadas (respeitam weatherEffectsEnabled)
+    const showClouds = this.weatherEffectsEnabled;
+    if (this.cloudMat) {
+      this.cloudMat.color.lerp(sample.cloudTint, smoothFactor);
+      this.cloudMat.opacity = this.weather === 'rain' ? 0.92 : this.weather === 'breeze' ? 0.85 : 0.68;
+    }
+    const windSpeed =
+      !showClouds || this.reducedMotion
+        ? 0
+        : this.weather === 'rain'
+        ? 2.2
+        : this.weather === 'breeze'
+        ? 1.8
+        : 0.75;
+    for (const cloud of this.cloudGroups) {
+      cloud.visible = showClouds;
+      if (windSpeed > 0 && delta > 0) {
         cloud.position.x += windSpeed * delta;
         if (cloud.position.x > 65) {
           cloud.position.x = -65;
@@ -695,9 +890,10 @@ export class CityRenderer3D implements ISceneRenderer {
       }
     }
 
-    // Chuva estilizada leve (respeita reducedMotion, qualidade baixa e software WebGL)
+    // Chuva estilizada leve (respeita weatherEffectsEnabled, reducedMotion, qualidade baixa e software WebGL)
     const showRain =
       this.weather === 'rain' &&
+      this.weatherEffectsEnabled &&
       !this.reducedMotion &&
       this.quality !== 'low' &&
       !this.capabilities.isSoftwareGl;
@@ -726,13 +922,16 @@ export class CityRenderer3D implements ISceneRenderer {
       }
     }
 
-    // Emitir snapshot para o HUD com baixa frequência (~2x por segundo ou em mudanças relevantes)
+    // Emitir snapshot para o HUD com baixa frequência (~2-4x por segundo ou em mudanças relevantes)
     const now = performance.now();
     const formattedTime = formatSimTime(this.timeOfDay);
     const waitingCount = this.shopActors.getWaitingCount();
     const hiredCount = this.shopActors.getHiredEmployeesCount();
-    const envKey = `${formattedTime}-${sample.phase}-${this.weather}-${waitingCount}-${hiredCount}`;
-    if (envKey !== this.lastEnvKey && now - this.lastEnvEmitAt > 250) {
+    const nextDay = getNextDayWeather(this.day);
+    const isNight = sample.nightFactor >= 0.45;
+    const isWorkdayEnd = this.timeOfDay >= WORKDAY_END_HOUR - 0.01;
+    const envKey = `${formattedTime}-${sample.phase}-${this.weather}-${nextDay.weather}-${waitingCount}-${hiredCount}-${isWorkdayEnd}`;
+    if (envKey !== this.lastEnvKey && (now - this.lastEnvEmitAt > 220 || delta === 0)) {
       this.lastEnvKey = envKey;
       this.lastEnvEmitAt = now;
       this.callbacks.onEnvironmentChange?.({
@@ -742,6 +941,10 @@ export class CityRenderer3D implements ISceneRenderer {
         phaseLabel: sample.phaseLabel,
         weather: this.weather,
         weatherLabel: getWeatherLabel(this.weather),
+        nextDayWeather: nextDay.weather,
+        nextDayWeatherLabel: nextDay.label,
+        isNight,
+        isWorkdayEnd,
         waitingCustomersCount: waitingCount,
         hiredEmployeesCount: hiredCount,
       });
@@ -783,33 +986,42 @@ export class CityRenderer3D implements ISceneRenderer {
     this.day = state.day;
     this.businessLevel = state.businessLevel ?? 1;
     this.purchasedUpgrades = state.purchasedUpgrades ?? [];
+    this.hiredStaff = state.hiredStaff ?? [];
     this.reputation = state.reputation ?? 50;
     this.activeOrders = state.activeOrders ?? [];
     this.ordersCompletedToday = state.ordersCompletedToday ?? 0;
     this.dailyOrderLimit = state.dailyOrderLimit ?? 1;
     this.reducedMotion = Boolean(state.reducedMotion);
+    this.weatherEffectsEnabled = state.weatherEffectsEnabled ?? true;
+    this.timeCyclePaused = Boolean(state.timeCyclePaused);
+    this.timeCycleSpeed = state.timeCycleSpeed ?? 1;
+    this.autoServeByStaff = state.autoServeByStaff ?? true;
 
     const theme = ENTERPRISE_THEME[this.chosenEnterpriseId] ?? ENTERPRISE_THEME.grafica;
     this.playerRig.setThemeColor(theme.hex);
     this.colliders = buildWorldColliders(this.purchasedUpgrades.includes('upg_exp_deposito_anexo'));
 
     if (prevDay !== this.day) {
-      this.timeOfDay = 8.5; // Amanhecer fresco ao iniciar novo dia
+      this.timeOfDay = WORKDAY_START_HOUR; // Amanhecer fresco das 07:00 ao iniciar novo dia
     }
     this.weather = getWeatherForDay(this.day);
 
     const profile = getQualityProfile(this.quality, this.capabilities);
+    const remainingCapacity = Math.max(0, this.dailyOrderLimit - this.ordersCompletedToday);
     const isShopOpen =
       this.currentStage >= 5 &&
       this.specializedActionsCompleted.length > 0 &&
-      this.ordersCompletedToday < this.dailyOrderLimit;
+      remainingCapacity > 0;
 
     this.shopActors.syncOrdersAndStaff({
       isShopOpen,
-      activeOrders: this.activeOrders,
+      activeOrders: this.activeOrders.slice(0, remainingCapacity),
       purchasedUpgrades: this.purchasedUpgrades,
+      hiredStaff: this.hiredStaff,
       themeHex: theme.hex,
       shadowsEnabled: profile.shadowsEnabled,
+      isWorkdayEnd: this.timeOfDay >= WORKDAY_END_HOUR - 0.5,
+      autoServeByStaff: this.autoServeByStaff,
     });
 
     const milestoneScore =
@@ -1856,6 +2068,16 @@ export class CityRenderer3D implements ISceneRenderer {
       }
     }
 
+    // 1B. Clique direto em qualquer balconista ou auxiliar 3D abre o painel de Equipe
+    const employeeHits = this.shopActors.getEmployeeHitMeshes();
+    if (employeeHits.length > 0) {
+      const hitEmployee = this.raycaster.intersectObjects(employeeHits, false);
+      if (hitEmployee.length > 0) {
+        this.callbacks.onWorldInteract?.('staff');
+        return;
+      }
+    }
+
     // 2. Em 1ª ou 3ª pessoa, clicar perto de uma estação interage com ela
     if (this.isCharacterMode()) {
       if (this.currentNearbyInteraction) {
@@ -2035,6 +2257,22 @@ export class CityRenderer3D implements ISceneRenderer {
           secondaryAction: {
             action: 'planner',
             label: 'Planejar Dia',
+          },
+        };
+      } else if (station && station.id === 'station_analytics') {
+        next = {
+          ...station,
+          secondaryAction: {
+            action: 'skills',
+            label: 'Habilidades',
+          },
+        };
+      } else if (station && station.id === 'station_upgrades') {
+        next = {
+          ...station,
+          secondaryAction: {
+            action: 'staff',
+            label: 'Equipe 3D',
           },
         };
       } else {
@@ -2370,7 +2608,15 @@ export class CityRenderer3D implements ISceneRenderer {
     }
 
     // 6B. Atualizar Clientes na Fila, Funcionários 3D e Ciclo Dia/Noite + Clima
-    this.shopActors.update(delta, time);
+    this.shopActors.update(delta, time, {
+      allowAutoServe: !this.inputBlocked && !this.timeCyclePaused,
+      timeScale: this.timeCycleSpeed,
+      cameraQuaternion: this.camera.quaternion,
+      onStaffCompleteOrder: (orderId, staffName, staffScore) => {
+        this.emitCelebrationBurst();
+        this.callbacks.onStaffCompleteOrder?.(orderId, staffName, staffScore);
+      },
+    });
     this.applyEnvironmentVisuals(delta);
 
     // 7. Renderizar frame

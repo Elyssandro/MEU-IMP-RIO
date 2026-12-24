@@ -4,7 +4,8 @@
  */
 
 import * as THREE from 'three';
-import { CustomerOrder } from '../../types/game';
+import { CustomerOrder, StaffRole } from '../../types/game';
+import { STAFF_ROSTER } from '../constants';
 import { GraphicsResourcePool } from './materialPool';
 import { createDetailedPedestrian } from './worldModels';
 
@@ -24,13 +25,47 @@ export interface QueuedCustomerActor {
   bobPhase: number;
 }
 
+interface EmployeeTaskStop {
+  x: number;
+  z: number;
+  faceYaw: number;
+  duration: number;
+  taskLabel: string;
+  carryPropDuringWalk: boolean;
+  workGesture: 'counter' | 'inspect' | 'clipboard' | 'restock';
+}
+
 export interface HiredEmployeeActor {
   id: string;
+  fullName: string;
+  displayName: string;
+  role: StaffRole;
   roleLabel: string;
+  accentCss: string;
   group: THREE.Group;
+  legs: THREE.Object3D[];
   arms: THREE.Object3D[];
-  headRef: THREE.Object3D | null;
+  carryBoxMesh: THREE.Mesh | null;
+  clipboardMesh: THREE.Mesh | null;
+  hitMesh: THREE.Mesh;
+  labelSprite: THREE.Sprite;
+  currentSubtitle: string;
+  tasks: EmployeeTaskStop[];
+  taskIndex: number;
+  state: 'entering' | 'walking' | 'working';
+  waypoints: Array<{ x: number; z: number }>;
+  workTimer: number;
+  speed: number;
+  facingYaw: number;
   workOffset: number;
+  isLeaving: boolean;
+}
+
+export interface ShopActorsUpdateOptions {
+  allowAutoServe?: boolean;
+  timeScale?: number;
+  cameraQuaternion?: THREE.Quaternion;
+  onStaffCompleteOrder?: (orderId: string, staffName: string, staffScore: number) => void;
 }
 
 /**
@@ -46,6 +81,13 @@ export const CUSTOMER_QUEUE_SLOTS: ReadonlyArray<{ x: number; z: number; faceYaw
 const SHIRT_PALETTE = [0x0ea5e9, 0xf43f5e, 0x8b5cf6, 0x10b981, 0xf97316, 0xec4899];
 const SKIN_PALETTE = [0xe6b58a, 0xc68652, 0xf3cfb6, 0x8d5524];
 const HAIR_PALETTE = [0x1c1411, 0x451a03, 0x0f172a, 0x713f12];
+
+function normalizeAngleDelta(from: number, to: number): number {
+  let diff = (to - from) % (Math.PI * 2);
+  if (diff > Math.PI) diff -= Math.PI * 2;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
 
 function hashOrderId(id: string): number {
   let h = 2166136261;
@@ -69,7 +111,6 @@ function createFloatingBadgeSprite(
   if (ctx) {
     ctx.clearRect(0, 0, 384, 128);
 
-    // Cartão arredondado nítido
     const r = 22;
     ctx.fillStyle = isPrimary ? 'rgba(6, 78, 59, 0.94)' : 'rgba(15, 23, 42, 0.92)';
     ctx.strokeStyle = accentCss;
@@ -79,7 +120,6 @@ function createFloatingBadgeSprite(
     ctx.fill();
     ctx.stroke();
 
-    // Pontinha do balão
     ctx.fillStyle = isPrimary ? 'rgba(6, 78, 59, 0.94)' : 'rgba(15, 23, 42, 0.92)';
     ctx.beginPath();
     ctx.moveTo(176, 106);
@@ -89,14 +129,14 @@ function createFloatingBadgeSprite(
     ctx.fill();
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 28px "Plus Jakarta Sans", sans-serif';
+    ctx.font = 'bold 26px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(title.slice(0, 22), 192, 44);
+    ctx.fillText(title.slice(0, 24), 192, 44);
 
     ctx.fillStyle = accentCss;
-    ctx.font = 'bold 23px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(subtitle.slice(0, 26), 192, 80);
+    ctx.font = 'bold 21px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(subtitle.slice(0, 28), 192, 80);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -120,20 +160,206 @@ function disposeSprite(sprite: THREE.Sprite) {
   mat.dispose();
 }
 
+function getTasksForEmployee(id: string): EmployeeTaskStop[] {
+  switch (id) {
+    case 'staff_balconista_1':
+      return [
+        {
+          x: 4.1,
+          z: 1.15,
+          faceYaw: -0.35,
+          duration: 5.5,
+          taskLabel: 'Operando caixa',
+          carryPropDuringWalk: false,
+          workGesture: 'counter',
+        },
+        {
+          x: 5.05,
+          z: 1.15,
+          faceYaw: 0,
+          duration: 4.0,
+          taskLabel: 'Organizando entregas',
+          carryPropDuringWalk: false,
+          workGesture: 'counter',
+        },
+        {
+          x: 3.25,
+          z: 1.15,
+          faceYaw: -0.7,
+          duration: 4.5,
+          taskLabel: 'Recepcionando fila',
+          carryPropDuringWalk: false,
+          workGesture: 'clipboard',
+        },
+      ];
+    case 'staff_balconista_2':
+      return [
+        {
+          x: 5.4,
+          z: 1.15,
+          faceYaw: -0.25,
+          duration: 5.0,
+          taskLabel: 'Conferindo pedidos',
+          carryPropDuringWalk: false,
+          workGesture: 'clipboard',
+        },
+        {
+          x: 1.65,
+          z: 3.65,
+          faceYaw: -0.45,
+          duration: 4.2,
+          taskLabel: 'Acolhendo clientes',
+          carryPropDuringWalk: false,
+          workGesture: 'clipboard',
+        },
+        {
+          x: 2.75,
+          z: 0.9,
+          faceYaw: 0.25,
+          duration: 4.0,
+          taskLabel: 'Agilizando balcão',
+          carryPropDuringWalk: false,
+          workGesture: 'counter',
+        },
+      ];
+    case 'staff_auxiliar_1':
+      return [
+        {
+          x: -4.2,
+          z: -1.35,
+          faceYaw: Math.PI,
+          duration: 4.0,
+          taskLabel: 'Separando insumos',
+          carryPropDuringWalk: false,
+          workGesture: 'restock',
+        },
+        {
+          x: 3.55,
+          z: 0.85,
+          faceYaw: 0,
+          duration: 3.6,
+          taskLabel: 'Abastecendo balcão',
+          carryPropDuringWalk: true,
+          workGesture: 'restock',
+        },
+        {
+          x: 1.7,
+          z: -2.7,
+          faceYaw: Math.PI,
+          duration: 3.8,
+          taskLabel: 'Organizando estoque',
+          carryPropDuringWalk: false,
+          workGesture: 'inspect',
+        },
+      ];
+    case 'staff_auxiliar_2':
+      return [
+        {
+          x: -2.9,
+          z: 1.25,
+          faceYaw: -Math.PI / 2,
+          duration: 4.5,
+          taskLabel: 'Checando equipamentos',
+          carryPropDuringWalk: false,
+          workGesture: 'inspect',
+        },
+        {
+          x: -3.2,
+          z: -1.5,
+          faceYaw: -Math.PI / 2,
+          duration: 3.8,
+          taskLabel: 'Calibrando bancada',
+          carryPropDuringWalk: false,
+          workGesture: 'inspect',
+        },
+        {
+          x: 3.45,
+          z: -2.1,
+          faceYaw: 2.35,
+          duration: 3.6,
+          taskLabel: 'Conferindo fichas',
+          carryPropDuringWalk: true,
+          workGesture: 'clipboard',
+        },
+        {
+          x: 5.0,
+          z: 0.75,
+          faceYaw: 0,
+          duration: 3.4,
+          taskLabel: 'Entregando peças',
+          carryPropDuringWalk: true,
+          workGesture: 'restock',
+        },
+      ];
+    case 'emp_ajudante':
+      return [
+        {
+          x: 5.6,
+          z: 3.45,
+          faceYaw: -Math.PI / 2,
+          duration: 4.5,
+          taskLabel: 'Apoio operacional',
+          carryPropDuringWalk: false,
+          workGesture: 'counter',
+        },
+        {
+          x: 3.6,
+          z: 3.55,
+          faceYaw: Math.PI,
+          duration: 4.0,
+          taskLabel: 'Organizando salão',
+          carryPropDuringWalk: true,
+          workGesture: 'restock',
+        },
+      ];
+    default:
+      return [
+        {
+          x: -2.2,
+          z: -0.25,
+          faceYaw: -Math.PI / 2,
+          duration: 5.0,
+          taskLabel: 'Produção técnica',
+          carryPropDuringWalk: false,
+          workGesture: 'inspect',
+        },
+        {
+          x: -3.4,
+          z: -1.4,
+          faceYaw: Math.PI,
+          duration: 4.0,
+          taskLabel: 'Acabamento fino',
+          carryPropDuringWalk: false,
+          workGesture: 'inspect',
+        },
+      ];
+  }
+}
+
 /**
  * Gerencia clientes 3D reais entrando pela porta da loja e fazendo fila no balcão
- * (conectados aos pedidos reais `activeOrders`) e funcionários contratados trabalhando na loja.
+ * (conectados aos pedidos reais `activeOrders`) e balconistas/auxiliares contratados
+ * trabalhando ativamente na loja 3D durante o expediente.
  */
 export class ShopActorsManager {
   public readonly root: THREE.Group;
   private readonly customersGroup: THREE.Group;
   private readonly employeesGroup: THREE.Group;
   private readonly activeRingMesh: THREE.Mesh;
+  private readonly serviceBarGroup: THREE.Group;
+  private readonly serviceBarFill: THREE.Mesh;
 
   private customers = new Map<string, QueuedCustomerActor>();
   private leavingCustomers: QueuedCustomerActor[] = [];
-  private employees: HiredEmployeeActor[] = [];
-  private lastEmployeeSignature = '';
+  private employees = new Map<string, HiredEmployeeActor>();
+  private leavingEmployees: HiredEmployeeActor[] = [];
+  private hasSyncedEmployeesOnce = false;
+  private isWorkdayEnd = false;
+  private isShopOpen = false;
+  private autoServeByStaff = true;
+  private activeServeOrderId: string | null = null;
+  private activeServeProgress = 0;
+  private serviceCooldown = 0;
 
   constructor(private readonly pool: GraphicsResourcePool) {
     this.root = new THREE.Group();
@@ -159,31 +385,77 @@ export class ShopActorsManager {
     this.activeRingMesh.position.set(CUSTOMER_QUEUE_SLOTS[0].x, 0.24, CUSTOMER_QUEUE_SLOTS[0].z);
     this.activeRingMesh.visible = false;
     this.root.add(this.activeRingMesh);
+
+    // Barra de progresso 3D sobre o balconista em atendimento ativo
+    this.serviceBarGroup = new THREE.Group();
+    const barBg = new THREE.Mesh(
+      this.pool.getGeometry('staff_bar_bg_geo', () => new THREE.PlaneGeometry(1.18, 0.16)),
+      this.pool.getBasicMaterial('staff_bar_bg_mat', {
+        color: 0x0f172a,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+      })
+    );
+    const barBorder = new THREE.Mesh(
+      this.pool.getGeometry('staff_bar_border_geo', () => new THREE.PlaneGeometry(1.24, 0.22)),
+      this.pool.getBasicMaterial('staff_bar_border_mat', {
+        color: 0x34d399,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+      })
+    );
+    barBorder.position.z = -0.005;
+    this.serviceBarFill = new THREE.Mesh(
+      this.pool.getGeometry('staff_bar_fill_geo', () => {
+        const g = new THREE.PlaneGeometry(1.1, 0.1);
+        g.translate(0.55, 0, 0); // Pivô à esquerda para crescer via scale.x
+        return g;
+      }),
+      this.pool.getBasicMaterial('staff_bar_fill_mat', {
+        color: 0x34d399,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.serviceBarFill.position.set(-0.55, 0, 0.006);
+    this.serviceBarFill.scale.x = 0.01;
+    this.serviceBarGroup.add(barBorder, barBg, this.serviceBarFill);
+    this.serviceBarGroup.visible = false;
+    this.root.add(this.serviceBarGroup);
   }
 
   public syncOrdersAndStaff(params: {
     isShopOpen: boolean;
     activeOrders: CustomerOrder[];
     purchasedUpgrades: string[];
+    hiredStaff?: string[];
     themeHex: number;
     shadowsEnabled: boolean;
+    isWorkdayEnd?: boolean;
+    autoServeByStaff?: boolean;
   }): void {
-    const { isShopOpen, activeOrders, purchasedUpgrades, themeHex, shadowsEnabled } = params;
+    const {
+      isShopOpen,
+      activeOrders,
+      purchasedUpgrades,
+      hiredStaff = [],
+      themeHex,
+      shadowsEnabled,
+      isWorkdayEnd = false,
+      autoServeByStaff = true,
+    } = params;
+    this.isShopOpen = isShopOpen;
+    this.isWorkdayEnd = isWorkdayEnd;
+    this.autoServeByStaff = autoServeByStaff;
 
-    // 1. Sincronizar Funcionários 3D Contratados
-    const hasHelper = purchasedUpgrades.includes('upg_func_ajudante');
-    const hasSpecialist = purchasedUpgrades.includes('upg_func_especialista');
-    const empSig = `${hasHelper}-${hasSpecialist}-${themeHex}`;
-    if (empSig !== this.lastEmployeeSignature) {
-      this.lastEmployeeSignature = empSig;
-      this.rebuildEmployees(hasHelper, hasSpecialist, themeHex, shadowsEnabled);
-    }
+    // 1. Sincronizar Balconistas, Auxiliares e Funcionários 3D Contratados
+    this.syncEmployees(hiredStaff, purchasedUpgrades, themeHex, shadowsEnabled);
 
     // 2. Sincronizar Clientes na Fila (somente quando loja está aberta)
     const visibleOrders = isShopOpen ? activeOrders.slice(0, CUSTOMER_QUEUE_SLOTS.length) : [];
     const wantedIds = new Set(visibleOrders.map((o) => o.id));
 
-    // Clientes cujo pedido foi atendido/removido saem caminhando pela porta!
     for (const [id, actor] of this.customers.entries()) {
       if (!wantedIds.has(id)) {
         actor.state = 'leaving';
@@ -199,7 +471,6 @@ export class ShopActorsManager {
       }
     }
 
-    // Adicionar novos clientes e atualizar slots da fila
     visibleOrders.forEach((order, slotIdx) => {
       const existing = this.customers.get(order.id);
       const slot = CUSTOMER_QUEUE_SLOTS[slotIdx];
@@ -212,7 +483,6 @@ export class ShopActorsManager {
           existing.state = 'entering';
           existing.waypoints = [{ x: slot.x, z: slot.z }];
         }
-        // Se subiu para o primeiro lugar da fila, atualizar destaque do balão
         if (slotChanged && slotIdx === 0) {
           existing.group.remove(existing.bubbleSprite);
           disposeSprite(existing.bubbleSprite);
@@ -229,7 +499,6 @@ export class ShopActorsManager {
         return;
       }
 
-      // Criar novo cliente 3D caminhando da calçada até a fila
       const h = hashOrderId(order.id);
       const { group, legs, arms } = createDetailedPedestrian(
         this.pool,
@@ -254,7 +523,6 @@ export class ShopActorsManager {
       bubble.position.set(0, 2.22, 0);
       group.add(bubble);
 
-      // Hitbox invisível para permitir clicar direto no cliente 3D
       const hitMesh = new THREE.Mesh(
         this.pool.getGeometry('customer_hit_geo', () => new THREE.BoxGeometry(0.95, 2.1, 0.95)),
         this.pool.getBasicMaterial('customer_hit_mat', { visible: false })
@@ -286,99 +554,266 @@ export class ShopActorsManager {
     });
   }
 
-  private rebuildEmployees(
-    hasHelper: boolean,
-    hasSpecialist: boolean,
+  private syncEmployees(
+    hiredStaff: string[],
+    purchasedUpgrades: string[],
     themeHex: number,
     shadowsEnabled: boolean
   ) {
-    for (const emp of this.employees) {
-      emp.group.traverse((obj) => {
-        if (obj instanceof THREE.Sprite) disposeSprite(obj);
-      });
-      this.employeesGroup.remove(emp.group);
-    }
-    this.employees = [];
-
-    const specs: Array<{
+    interface DesiredEmployeeSpec {
       id: string;
-      label: string;
-      subtitle: string;
-      x: number;
-      z: number;
-      yaw: number;
-      skin: number;
-      hair: number;
-    }> = [];
+      fullName: string;
+      displayName: string;
+      role: StaffRole;
+      roleLabel: string;
+      shirtHex: number;
+      accentCss: string;
+      skinHex: number;
+      hairHex: number;
+    }
 
-    if (hasHelper) {
-      specs.push({
+    const desiredSpecs: DesiredEmployeeSpec[] = [];
+
+    for (const staffId of hiredStaff) {
+      const member = STAFF_ROSTER.find((s) => s.id === staffId);
+      if (!member) continue;
+      desiredSpecs.push({
+        id: member.id,
+        fullName: member.name,
+        displayName: member.name.split(' ')[0],
+        role: member.role,
+        roleLabel: member.role === 'balconista' ? 'Balconista' : 'Auxiliar',
+        shirtHex: member.shirtAccentHex,
+        accentCss: member.role === 'balconista' ? '#38bdf8' : '#34d399',
+        skinHex: member.skinHex,
+        hairHex: member.hairHex,
+      });
+    }
+
+    // Compatibilidade com upgrades de equipe existentes
+    if (purchasedUpgrades.includes('upg_func_ajudante')) {
+      desiredSpecs.push({
         id: 'emp_ajudante',
-        label: 'Atendente',
-        subtitle: 'Balcão & Caixa',
-        x: 5.55,
-        z: 2.2,
-        yaw: -Math.PI / 2,
-        skin: 0xe6b58a,
-        hair: 0x1c1411,
+        fullName: 'Assistente Operacional',
+        displayName: 'Assistente',
+        role: 'auxiliar',
+        roleLabel: 'Auxiliar',
+        shirtHex: themeHex,
+        accentCss: '#38bdf8',
+        skinHex: 0xe6b58a,
+        hairHex: 0x1c1411,
       });
     }
-
-    if (hasSpecialist) {
-      specs.push({
+    if (purchasedUpgrades.includes('upg_func_especialista')) {
+      desiredSpecs.push({
         id: 'emp_especialista',
-        label: 'Especialista',
-        subtitle: 'Produção Ativa',
-        x: -2.25,
-        z: 1.4,
-        yaw: -Math.PI / 2,
-        skin: 0xc68652,
-        hair: 0x0f172a,
+        fullName: 'Especialista Técnico',
+        displayName: 'Especialista',
+        role: 'auxiliar',
+        roleLabel: 'Técnico',
+        shirtHex: themeHex,
+        accentCss: '#fbbf24',
+        skinHex: 0xc68652,
+        hairHex: 0x0f172a,
       });
     }
 
-    specs.forEach((spec, idx) => {
-      const { group, arms } = createDetailedPedestrian(
+    const wantedIds = new Set(desiredSpecs.map((s) => s.id));
+
+    // Funcionários dispensados saem caminhando pela porta da frente
+    for (const [id, emp] of this.employees.entries()) {
+      if (!wantedIds.has(id)) {
+        emp.isLeaving = true;
+        emp.state = 'walking';
+        emp.labelSprite.visible = false;
+        if (emp.carryBoxMesh) emp.carryBoxMesh.visible = false;
+        emp.waypoints = [
+          { x: 0, z: 3.0 },
+          { x: 0, z: 6.7 },
+          { x: -15, z: 6.7 },
+        ];
+        this.leavingEmployees.push(emp);
+        this.employees.delete(id);
+      }
+    }
+
+    desiredSpecs.forEach((spec, idx) => {
+      if (this.employees.has(spec.id)) return;
+
+      const tasks = getTasksForEmployee(spec.id);
+      const firstStop = tasks[0];
+      const { group, legs, arms } = createDetailedPedestrian(
         this.pool,
-        themeHex,
-        spec.skin,
-        spec.hair,
+        spec.shirtHex,
+        spec.skinHex,
+        spec.hairHex,
         false,
         shadowsEnabled
       );
 
-      // Avental / crachá branco corporativo diferenciando funcionários de clientes
+      // Avental / Colete corporativo composto diferenciando funcionários
+      const apronMat = this.pool.getStandardMaterial(`emp_apron_${spec.role}`, {
+        color: spec.role === 'balconista' ? 0x0f172a : 0x1e293b,
+        roughness: 0.72,
+        metalness: 0.1,
+      });
+      const apron = new THREE.Mesh(
+        this.pool.getGeometry('emp_apron_geo', () => new THREE.BoxGeometry(0.44, 0.48, 0.27)),
+        apronMat
+      );
+      apron.position.set(0, 0.94, 0.01);
+      apron.castShadow = shadowsEnabled;
+      group.add(apron);
+
+      // Crachá corporativo
       const badge = new THREE.Mesh(
-        this.pool.getGeometry('emp_badge_geo', () => new THREE.BoxGeometry(0.14, 0.1, 0.04)),
+        this.pool.getGeometry('emp_badge_geo', () => new THREE.BoxGeometry(0.13, 0.09, 0.04)),
         this.pool.getBasicMaterial('emp_badge_mat', { color: 0xf8fafc })
       );
-      badge.position.set(0.1, 1.18, 0.14);
+      badge.position.set(0.11, 1.18, 0.145);
       group.add(badge);
 
-      const labelSprite = createFloatingBadgeSprite(spec.label, spec.subtitle, '#38bdf8', false);
-      labelSprite.position.set(0, 2.18, 0);
-      labelSprite.scale.set(1.55, 0.52, 1);
+      // Acessório de cabeça por cargo (headset para balconista, boné/aba para auxiliar)
+      if (spec.role === 'balconista') {
+        const headsetBand = new THREE.Mesh(
+          this.pool.getGeometry('emp_headset_geo', () => new THREE.BoxGeometry(0.28, 0.05, 0.06)),
+          this.pool.getStandardMaterial('emp_headset_mat', { color: 0x0f172a, roughness: 0.35, metalness: 0.7 })
+        );
+        headsetBand.position.set(0, 1.66, 0.02);
+        group.add(headsetBand);
+      } else {
+        const capBrim = new THREE.Mesh(
+          this.pool.getGeometry('emp_cap_brim_geo', () => new THREE.BoxGeometry(0.24, 0.04, 0.14)),
+          this.pool.getStandardMaterial(`emp_cap_${spec.shirtHex}`, { color: spec.shirtHex, roughness: 0.65 })
+        );
+        capBrim.position.set(0, 1.66, 0.14);
+        group.add(capBrim);
+      }
+
+      // Prancheta 3D (para balconistas e conferências)
+      let clipboardMesh: THREE.Mesh | null = null;
+      if (spec.role === 'balconista' || spec.id === 'staff_auxiliar_2') {
+        clipboardMesh = new THREE.Mesh(
+          this.pool.getGeometry('emp_clipboard_geo', () => new THREE.BoxGeometry(0.18, 0.24, 0.03)),
+          this.pool.getStandardMaterial('emp_clipboard_mat', { color: 0xe2e8f0, roughness: 0.55 })
+        );
+        clipboardMesh.position.set(0, -0.34, 0.14);
+        clipboardMesh.rotation.x = -0.5;
+        if (arms[0]) arms[0].add(clipboardMesh);
+      }
+
+      // Caixa de insumos 3D carregada nas mãos pelos auxiliares durante reposição
+      let carryBoxMesh: THREE.Mesh | null = null;
+      if (spec.role === 'auxiliar') {
+        carryBoxMesh = new THREE.Mesh(
+          this.pool.getGeometry('emp_crate_geo', () => new THREE.BoxGeometry(0.36, 0.28, 0.32)),
+          this.pool.getStandardMaterial('emp_crate_mat', { color: 0xb45309, roughness: 0.82, metalness: 0.05 })
+        );
+        carryBoxMesh.position.set(0, 1.05, 0.34);
+        carryBoxMesh.castShadow = shadowsEnabled;
+        carryBoxMesh.visible = false;
+        group.add(carryBoxMesh);
+      }
+
+      const hitMesh = new THREE.Mesh(
+        this.pool.getGeometry('customer_hit_geo', () => new THREE.BoxGeometry(0.95, 2.1, 0.95)),
+        this.pool.getBasicMaterial('customer_hit_mat', { visible: false })
+      );
+      hitMesh.position.set(0, 1.05, 0);
+      hitMesh.userData.staffId = spec.id;
+      group.add(hitMesh);
+
+      const initialSub = this.hasSyncedEmployeesOnce ? 'Iniciando turno' : firstStop.taskLabel;
+      const labelSprite = createFloatingBadgeSprite(
+        `${spec.displayName} · ${spec.roleLabel}`,
+        initialSub,
+        spec.accentCss,
+        false
+      );
+      labelSprite.position.set(0, 2.2, 0);
+      labelSprite.scale.set(1.65, 0.54, 1);
       group.add(labelSprite);
 
-      group.position.set(spec.x, 0.2, spec.z);
-      group.rotation.y = spec.yaw;
+      // Se contratado durante a sessão, entra caminhando pela porta da loja!
+      const walkInNow = this.hasSyncedEmployeesOnce;
+      if (walkInNow) {
+        group.position.set(0, 0.2, 6.2);
+        group.rotation.y = Math.PI;
+      } else {
+        group.position.set(firstStop.x, 0.2, firstStop.z);
+        group.rotation.y = firstStop.faceYaw;
+      }
+
       this.employeesGroup.add(group);
 
-      this.employees.push({
+      this.employees.set(spec.id, {
         id: spec.id,
-        roleLabel: spec.label,
+        fullName: spec.fullName,
+        displayName: spec.displayName,
+        role: spec.role,
+        roleLabel: spec.roleLabel,
+        accentCss: spec.accentCss,
         group,
+        legs,
         arms,
-        headRef: null,
-        workOffset: idx * 1.7,
+        carryBoxMesh,
+        clipboardMesh,
+        hitMesh,
+        labelSprite,
+        currentSubtitle: initialSub,
+        tasks,
+        taskIndex: 0,
+        state: walkInNow ? 'entering' : 'working',
+        waypoints: walkInNow
+          ? [
+              { x: 0, z: 3.1 },
+              { x: firstStop.x, z: firstStop.z },
+            ]
+          : [],
+        workTimer: firstStop.duration * (0.55 + (idx % 3) * 0.2),
+        speed: spec.role === 'balconista' ? 1.85 : 2.1,
+        facingYaw: walkInNow ? Math.PI : firstStop.faceYaw,
+        workOffset: idx * 1.65,
+        isLeaving: false,
       });
     });
+
+    this.hasSyncedEmployeesOnce = true;
+  }
+
+  private setEmployeeSubtitle(emp: HiredEmployeeActor, nextSubtitle: string) {
+    if (emp.currentSubtitle === nextSubtitle) return;
+    emp.currentSubtitle = nextSubtitle;
+    emp.group.remove(emp.labelSprite);
+    disposeSprite(emp.labelSprite);
+    const fresh = createFloatingBadgeSprite(
+      `${emp.displayName} · ${emp.roleLabel}`,
+      nextSubtitle,
+      emp.accentCss,
+      false
+    );
+    fresh.position.set(0, 2.2, 0);
+    fresh.scale.set(1.65, 0.54, 1);
+    emp.group.add(fresh);
+    emp.labelSprite = fresh;
+  }
+
+  public setWorkdayEnd(ended: boolean): void {
+    this.isWorkdayEnd = ended;
   }
 
   public getCustomerHitMeshes(): THREE.Mesh[] {
     const meshes: THREE.Mesh[] = [];
     for (const actor of this.customers.values()) {
       meshes.push(actor.hitMesh);
+    }
+    return meshes;
+  }
+
+  public getEmployeeHitMeshes(): THREE.Mesh[] {
+    const meshes: THREE.Mesh[] = [];
+    for (const emp of this.employees.values()) {
+      meshes.push(emp.hitMesh);
     }
     return meshes;
   }
@@ -398,19 +833,22 @@ export class ShopActorsManager {
   }
 
   public getHiredEmployeesCount(): number {
-    return this.employees.length;
+    return this.employees.size;
   }
 
-  public update(delta: number, time: number): void {
+  public update(delta: number, time: number, options?: ShopActorsUpdateOptions): void {
     // 1. Atualizar clientes ativos (entrando / aguardando na fila)
+    let frontCustomer: QueuedCustomerActor | null = null;
     let frontCustomerPos: THREE.Vector3 | null = null;
+    let frontCustomerQueued = false;
 
     for (const actor of this.customers.values()) {
-      this.stepActorMovement(actor, delta, time);
+      this.stepCustomerMovement(actor, delta, time);
       if (actor.queueSlot === 0) {
+        frontCustomer = actor;
         frontCustomerPos = actor.group.position;
+        frontCustomerQueued = actor.state === 'queued';
       }
-      // Flutuação suave do balão acima do cliente
       actor.bubbleSprite.position.y = 2.22 + Math.sin(time * 2.6 + actor.bobPhase) * 0.06;
     }
 
@@ -426,7 +864,7 @@ export class ShopActorsManager {
     // 2. Atualizar clientes saindo após atendimento
     for (let i = this.leavingCustomers.length - 1; i >= 0; i--) {
       const actor = this.leavingCustomers[i];
-      this.stepActorMovement(actor, delta, time);
+      this.stepCustomerMovement(actor, delta, time);
       if (actor.waypoints.length === 0) {
         disposeSprite(actor.bubbleSprite);
         this.customersGroup.remove(actor.group);
@@ -434,15 +872,293 @@ export class ShopActorsManager {
       }
     }
 
-    // 3. Animar funcionários contratados trabalhando
-    for (const emp of this.employees) {
-      const workWave = Math.sin(time * 3.1 + emp.workOffset);
-      if (emp.arms[0]) emp.arms[0].rotation.x = -0.35 + workWave * 0.16;
-      if (emp.arms[1]) emp.arms[1].rotation.x = -0.35 - workWave * 0.16;
+    // 3. Atualizar balconistas e auxiliares trabalhando ativamente na loja 3D
+    const activeBalconistas: HiredEmployeeActor[] = [];
+    let activeAuxiliaresCount = 0;
+
+    for (const emp of this.employees.values()) {
+      if (emp.role === 'balconista') activeBalconistas.push(emp);
+      else activeAuxiliaresCount += 1;
+      this.stepEmployeeRoutine(emp, delta, time, frontCustomerPos, frontCustomerQueued);
+    }
+
+    // 3B. Atendimento Ativo no Balcão pelo Balconista 3D (com barra de progresso real!)
+    this.stepActiveCounterService(
+      delta,
+      frontCustomer,
+      frontCustomerQueued,
+      activeBalconistas,
+      activeAuxiliaresCount,
+      options
+    );
+
+    // 4. Atualizar funcionários dispensados saindo da loja
+    for (let i = this.leavingEmployees.length - 1; i >= 0; i--) {
+      const emp = this.leavingEmployees[i];
+      this.stepEmployeeWalkOnly(emp, delta, time);
+      if (emp.waypoints.length === 0) {
+        emp.group.traverse((obj) => {
+          if (obj instanceof THREE.Sprite) disposeSprite(obj);
+        });
+        this.employeesGroup.remove(emp.group);
+        this.leavingEmployees.splice(i, 1);
+      }
     }
   }
 
-  private stepActorMovement(actor: QueuedCustomerActor, delta: number, time: number) {
+  private stepActiveCounterService(
+    delta: number,
+    frontCustomer: QueuedCustomerActor | null,
+    frontCustomerQueued: boolean,
+    activeBalconistas: HiredEmployeeActor[],
+    activeAuxiliaresCount: number,
+    options?: ShopActorsUpdateOptions
+  ) {
+    if (this.serviceCooldown > 0) {
+      this.serviceCooldown = Math.max(0, this.serviceCooldown - delta);
+    }
+
+    const canAutoServe =
+      this.autoServeByStaff &&
+      this.isShopOpen &&
+      !this.isWorkdayEnd &&
+      (options?.allowAutoServe ?? true) &&
+      frontCustomer !== null &&
+      frontCustomerQueued &&
+      activeBalconistas.length > 0 &&
+      this.serviceCooldown <= 0;
+
+    if (!canAutoServe || !frontCustomer) {
+      if (!frontCustomer || frontCustomer.orderId !== this.activeServeOrderId) {
+        this.activeServeOrderId = null;
+        this.activeServeProgress = 0;
+      }
+      this.serviceBarGroup.visible = false;
+      return;
+    }
+
+    // Preferir o balconista já posicionado atrás do balcão
+    const primaryClerk =
+      activeBalconistas.find((b) => b.state === 'working' && b.group.position.z < 2.2) ??
+      activeBalconistas[0];
+
+    if (!primaryClerk) {
+      this.serviceBarGroup.visible = false;
+      return;
+    }
+
+    // Se o balconista escolhido estiver longe do balcão (ex: recepcionando a entrada), guia-o de volta ao balcão
+    if (primaryClerk.state !== 'entering' && primaryClerk.group.position.z > 2.2) {
+      primaryClerk.taskIndex = 0;
+      primaryClerk.state = 'walking';
+      primaryClerk.waypoints = [
+        { x: 1.2, z: primaryClerk.group.position.z },
+        { x: 1.2, z: 1.15 },
+        { x: 4.1, z: 1.15 },
+      ];
+      this.serviceBarGroup.visible = false;
+      return;
+    }
+
+    if (primaryClerk.state === 'entering') {
+      this.serviceBarGroup.visible = false;
+      return;
+    }
+
+    if (this.activeServeOrderId !== frontCustomer.orderId) {
+      this.activeServeOrderId = frontCustomer.orderId;
+      this.activeServeProgress = 0;
+    }
+
+    // Velocidade baseada na equipe contratada (1 balconista ~13s, 2 balconistas + auxiliares ~6.5s)
+    const hasSenior = activeBalconistas.some((b) => b.id === 'staff_balconista_2');
+    const baseSeconds = activeBalconistas.length >= 2 ? 8.5 : hasSenior ? 10.5 : 13.0;
+    const auxSpeedBoost = 1 + Math.min(3, activeAuxiliaresCount) * 0.16;
+    const speedScale = options?.timeScale ?? 1;
+    const effectiveSeconds = Math.max(5.5, baseSeconds / auxSpeedBoost);
+
+    this.activeServeProgress = Math.min(
+      1,
+      this.activeServeProgress + (delta * speedScale) / effectiveSeconds
+    );
+
+    const pct = Math.min(99, Math.round(this.activeServeProgress * 100));
+    this.setEmployeeSubtitle(primaryClerk, `Atendendo (${pct}%)`);
+
+    // Exibir barra de progresso 3D sobre o balconista
+    this.serviceBarGroup.visible = true;
+    this.serviceBarGroup.position.set(
+      primaryClerk.group.position.x,
+      primaryClerk.group.position.y + 2.66,
+      primaryClerk.group.position.z
+    );
+    if (options?.cameraQuaternion) {
+      this.serviceBarGroup.quaternion.copy(options.cameraQuaternion);
+    }
+    this.serviceBarFill.scale.x = Math.max(0.02, this.activeServeProgress);
+
+    if (this.activeServeProgress >= 1) {
+      const completedOrderId = frontCustomer.orderId;
+      const baseScore =
+        (hasSenior ? 82 : 75) +
+        (activeBalconistas.length >= 2 ? 4 : 0) +
+        Math.min(3, activeAuxiliaresCount) * 4;
+      const finalStaffScore = Math.min(94, baseScore);
+
+      this.activeServeOrderId = null;
+      this.activeServeProgress = 0;
+      this.serviceCooldown = 1.8;
+      this.serviceBarGroup.visible = false;
+      this.setEmployeeSubtitle(primaryClerk, 'Pedido entregue!');
+
+      options?.onStaffCompleteOrder?.(completedOrderId, primaryClerk.fullName, finalStaffScore);
+    }
+  }
+
+  private stepEmployeeWalkOnly(emp: HiredEmployeeActor, delta: number, time: number): boolean {
+    if (emp.waypoints.length === 0) return false;
+    const wp = emp.waypoints[0];
+    const dx = wp.x - emp.group.position.x;
+    const dz = wp.z - emp.group.position.z;
+    const dist = Math.hypot(dx, dz);
+
+    if (dist < 0.14) {
+      emp.group.position.x = wp.x;
+      emp.group.position.z = wp.z;
+      emp.waypoints.shift();
+      return emp.waypoints.length > 0;
+    }
+
+    const step = Math.min(dist, emp.speed * delta);
+    emp.group.position.x += (dx / dist) * step;
+    emp.group.position.z += (dz / dist) * step;
+
+    const targetYaw = Math.atan2(dx, dz);
+    const yawDiff = normalizeAngleDelta(emp.facingYaw, targetYaw);
+    emp.facingYaw += yawDiff * Math.min(1, delta * 9);
+    emp.group.rotation.y = emp.facingYaw;
+
+    const swing = Math.sin(time * 8.6 + emp.workOffset) * 0.42;
+    if (emp.legs[0]) emp.legs[0].rotation.x = swing;
+    if (emp.legs[1]) emp.legs[1].rotation.x = -swing;
+
+    const carryingCrate = Boolean(emp.carryBoxMesh && emp.carryBoxMesh.visible);
+    if (carryingCrate) {
+      if (emp.arms[0]) emp.arms[0].rotation.x = -0.95;
+      if (emp.arms[1]) emp.arms[1].rotation.x = -0.95;
+    } else {
+      if (emp.arms[0]) emp.arms[0].rotation.x = -swing * 0.55;
+      if (emp.arms[1]) emp.arms[1].rotation.x = swing * 0.55;
+    }
+    return true;
+  }
+
+  private stepEmployeeRoutine(
+    emp: HiredEmployeeActor,
+    delta: number,
+    time: number,
+    frontCustomerPos: THREE.Vector3 | null,
+    frontCustomerQueued: boolean
+  ) {
+    const currentStop = emp.tasks[emp.taskIndex] ?? emp.tasks[0];
+
+    // Se está caminhando até o próximo posto de trabalho
+    if (emp.state === 'entering' || emp.state === 'walking') {
+      const stillWalking = this.stepEmployeeWalkOnly(emp, delta, time);
+      if (stillWalking) {
+        return;
+      }
+      emp.state = 'working';
+      emp.workTimer = currentStop.duration;
+      if (emp.carryBoxMesh) emp.carryBoxMesh.visible = false;
+      this.setEmployeeSubtitle(
+        emp,
+        this.isWorkdayEnd ? 'Fechando expediente' : currentStop.taskLabel
+      );
+    }
+
+    // Em atividade no posto atual
+    if (emp.legs[0]) emp.legs[0].rotation.x = THREE.MathUtils.damp(emp.legs[0].rotation.x, 0, 10, delta);
+    if (emp.legs[1]) emp.legs[1].rotation.x = THREE.MathUtils.damp(emp.legs[1].rotation.x, 0, 10, delta);
+
+    let desiredYaw = currentStop.faceYaw;
+    let activeLabel = this.isWorkdayEnd
+      ? emp.role === 'balconista'
+        ? 'Fechando caixa'
+        : 'Organizando loja'
+      : currentStop.taskLabel;
+
+    // Balconista vira ativamente para o cliente da fila quando há cliente no balcão
+    const servingCustomer =
+      emp.role === 'balconista' &&
+      !this.isWorkdayEnd &&
+      frontCustomerQueued &&
+      frontCustomerPos !== null &&
+      emp.group.position.z < 2.2;
+
+    if (servingCustomer && frontCustomerPos) {
+      const dx = frontCustomerPos.x - emp.group.position.x;
+      const dz = frontCustomerPos.z - emp.group.position.z;
+      desiredYaw = Math.atan2(dx, dz);
+      activeLabel = 'Atendendo cliente';
+    }
+
+    this.setEmployeeSubtitle(emp, activeLabel);
+
+    const yawDiff = normalizeAngleDelta(emp.facingYaw, desiredYaw);
+    emp.facingYaw += yawDiff * Math.min(1, delta * 7);
+    emp.group.rotation.y = emp.facingYaw;
+
+    // Gestos de braço realistas conforme a tarefa
+    const wave = Math.sin(time * 3.4 + emp.workOffset);
+    if (servingCustomer || currentStop.workGesture === 'counter') {
+      if (emp.arms[0]) emp.arms[0].rotation.x = -0.45 + wave * 0.18;
+      if (emp.arms[1]) emp.arms[1].rotation.x = -0.35 - wave * 0.22;
+    } else if (currentStop.workGesture === 'clipboard') {
+      if (emp.arms[0]) emp.arms[0].rotation.x = -0.78 + wave * 0.04;
+      if (emp.arms[1]) emp.arms[1].rotation.x = -0.22 + wave * 0.18;
+    } else if (currentStop.workGesture === 'restock') {
+      if (emp.arms[0]) emp.arms[0].rotation.x = -0.58 + wave * 0.24;
+      if (emp.arms[1]) emp.arms[1].rotation.x = -0.58 - wave * 0.24;
+    } else {
+      if (emp.arms[0]) emp.arms[0].rotation.x = -0.32 + wave * 0.14;
+      if (emp.arms[1]) emp.arms[1].rotation.x = -0.42 - wave * 0.14;
+    }
+
+    emp.labelSprite.position.y = 2.2 + Math.sin(time * 2.1 + emp.workOffset) * 0.03;
+
+    // No fim do expediente, funcionários ficam no posto de fechamento sem iniciar nova ronda
+    if (this.isWorkdayEnd) return;
+
+    emp.workTimer -= delta;
+    if (emp.workTimer <= 0 && emp.tasks.length > 1) {
+      emp.taskIndex = (emp.taskIndex + 1) % emp.tasks.length;
+      const nextStop = emp.tasks[emp.taskIndex];
+      emp.state = 'walking';
+
+      // Rota limpa evitando atravessar o balcão de operações (x: 3.1..5.9, z: 1.65..2.75)
+      const crossingCounterZone =
+        (emp.group.position.z < 1.5 && nextStop.z > 2.8) ||
+        (emp.group.position.z > 2.8 && nextStop.z < 1.5);
+      emp.waypoints = crossingCounterZone
+        ? [
+            { x: 1.2, z: emp.group.position.z },
+            { x: 1.2, z: nextStop.z },
+            { x: nextStop.x, z: nextStop.z },
+          ]
+        : [{ x: nextStop.x, z: nextStop.z }];
+
+      if (emp.carryBoxMesh) {
+        emp.carryBoxMesh.visible = nextStop.carryPropDuringWalk;
+      }
+      this.setEmployeeSubtitle(
+        emp,
+        nextStop.carryPropDuringWalk ? 'Levando insumos' : nextStop.taskLabel
+      );
+    }
+  }
+
+  private stepCustomerMovement(actor: QueuedCustomerActor, delta: number, time: number) {
     if (actor.waypoints.length > 0) {
       const wp = actor.waypoints[0];
       const dx = wp.x - actor.group.position.x;
@@ -474,7 +1190,6 @@ export class ShopActorsManager {
       }
     }
 
-    // Em repouso na fila: vira para o balcão e faz animação sutil de espera
     const slot = CUSTOMER_QUEUE_SLOTS[Math.max(0, actor.queueSlot)];
     if (slot && actor.state === 'queued') {
       actor.group.rotation.y = slot.faceYaw;
@@ -493,13 +1208,19 @@ export class ShopActorsManager {
     for (const actor of this.leavingCustomers) {
       disposeSprite(actor.bubbleSprite);
     }
-    for (const emp of this.employees) {
+    for (const emp of this.employees.values()) {
+      emp.group.traverse((obj) => {
+        if (obj instanceof THREE.Sprite) disposeSprite(obj);
+      });
+    }
+    for (const emp of this.leavingEmployees) {
       emp.group.traverse((obj) => {
         if (obj instanceof THREE.Sprite) disposeSprite(obj);
       });
     }
     this.customers.clear();
     this.leavingCustomers = [];
-    this.employees = [];
+    this.employees.clear();
+    this.leavingEmployees = [];
   }
 }

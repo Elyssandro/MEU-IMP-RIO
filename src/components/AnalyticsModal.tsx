@@ -34,8 +34,14 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({ gameData, onClos
 
   const enterprise = ENTERPRISES[gameData.chosenEnterpriseId] || ENTERPRISES.grafica;
   const bonuses = useMemo(
-    () => computeBusinessBonuses(gameData.businessLevel || 1, gameData.purchasedUpgrades),
-    [gameData.businessLevel, gameData.purchasedUpgrades]
+    () =>
+      computeBusinessBonuses(
+        gameData.businessLevel || 1,
+        gameData.purchasedUpgrades,
+        gameData.unlockedSkills,
+        gameData.hiredStaff
+      ),
+    [gameData.businessLevel, gameData.purchasedUpgrades, gameData.unlockedSkills, gameData.hiredStaff]
   );
 
   // Série cronológica de saldo para o gráfico SVG (inclui capital inicial para sempre formar linha)

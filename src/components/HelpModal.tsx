@@ -56,8 +56,8 @@ export const HelpModal: React.FC<HelpModalProps> = ({ onClose }) => {
           <div className="flex items-start gap-3 p-3 bg-slate-950 rounded-xl border border-slate-800">
             <Sparkles className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
             <div>
-              <strong className="text-white block mb-0.5">Melhorias Reais & Evolução 3D</strong>
-              Cada melhoria concedida na loja aumenta de verdade sua qualidade nos minigames, o valor dos pedidos, descontos em insumos ou capacidade diária — e várias delas aparecem fisicamente no seu prédio 3D!
+              <strong className="text-white block mb-0.5">Contratar Funcionários, Habilidades & Melhorias</strong>
+              Abra <strong>Funcionários</strong> (tecla <kbd className="px-1 bg-slate-800 rounded">U</kbd> ou aba no Planejador Diário) para contratar balconistas que atendem a fila automaticamente na loja 3D e auxiliares que aceleram a operação e reduzem custos. Use <strong>Habilidades</strong> (<kbd className="px-1 bg-slate-800 rounded">K</kbd>) para desbloquear bônus passivos de Administração, Vendas e Marketing.
             </div>
           </div>
 

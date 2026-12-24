@@ -14,6 +14,7 @@ import {
   LoanPlan,
   GameObjective,
   CustomerOrder,
+  StaffCandidate,
 } from '../types/game';
 import {
   RESTORATION_ACTIONS,
@@ -22,17 +23,25 @@ import {
   LOAN_PLANS,
   GAME_OBJECTIVES,
   BUSINESS_LEVELS,
+  STAFF_ROSTER,
   generateDailyOrders,
 } from '../game/constants';
 import {
   BusinessBonuses,
   calculateEarlyLoanPayoff,
+  computeStaffBonuses,
   getClaimableObjectives,
   getEffectiveJobPay,
   getEffectiveRenovationCost,
   isObjectiveAchieved,
 } from '../game/economy';
+import { formatBRL } from '../game/money';
 import { sound } from '../services/audio';
+import {
+  getNextDayWeather,
+  getWeatherForDay,
+  getWeatherLabel,
+} from '../game/graphics/environmentCycle';
 import {
   Wrench,
   Briefcase,
@@ -49,6 +58,11 @@ import {
   Layers,
   Gamepad2,
   Users,
+  UserPlus,
+  UserMinus,
+  Package,
+  Play,
+  Pause,
   AlertTriangle,
   Moon,
 } from 'lucide-react';
@@ -68,6 +82,11 @@ interface DailyPlannerModalProps {
   onAcceptOrder?: (order: CustomerOrder) => void;
   onEndDayNow?: () => void;
   onOpenUpgrades?: () => void;
+  onOpenStaff?: () => void;
+  onHireStaff?: (candidate: StaffCandidate) => void;
+  onDismissStaff?: (candidate: StaffCandidate) => void;
+  autoServeByStaff?: boolean;
+  onToggleAutoServe?: () => void;
 }
 
 export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
@@ -85,6 +104,11 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
   onAcceptOrder,
   onEndDayNow,
   onOpenUpgrades,
+  onOpenStaff,
+  onHireStaff,
+  onDismissStaff,
+  autoServeByStaff = true,
+  onToggleAutoServe,
 }) => {
   const enterprise: EnterpriseDefinition = ENTERPRISES[gameData.chosenEnterpriseId] || ENTERPRISES['grafica'];
   const spec = enterprise.specializedRenovation;
@@ -97,11 +121,16 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
   const isBusinessReady = isSpecCompleted && gameData.currentStageId >= 5;
   const ordersDoneToday = gameData.ordersCompletedToday || 0;
   const claimableCount = getClaimableObjectives(gameData).length;
+  const todayWeatherLabel = getWeatherLabel(getWeatherForDay(gameData.day));
+  const tomorrowForecast = getNextDayWeather(gameData.day);
 
-  const [activeTab, setActiveTab] = useState<'reformas' | 'trabalhos' | 'operacao' | 'financas' | 'objetivos'>(
+  const [activeTab, setActiveTab] = useState<'reformas' | 'trabalhos' | 'operacao' | 'funcionarios' | 'financas' | 'objetivos'>(
     () => (isBusinessReady ? 'operacao' : 'reformas')
   );
   const [selectedActionId, setSelectedActionId] = useState<string | null>(null);
+  const [confirmDismissStaffId, setConfirmDismissStaffId] = useState<string | null>(null);
+  const hiredStaffIds = gameData.hiredStaff || [];
+  const staffSummary = computeStaffBonuses(hiredStaffIds);
 
   // Helper para checar pré-requisitos de reformas gerais
   const checkPrerequisitesMet = (action: RestorationAction): { met: boolean; missing: string[] } => {
@@ -121,7 +150,7 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
         {/* Cabeçalho do Modal */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-950/70">
           <div>
-            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-semibold text-emerald-400">
               <span>DIA {gameData.day}</span>
               <span className="text-slate-600">·</span>
               <span className="text-slate-300 font-bold">{enterprise.name}</span>
@@ -130,6 +159,10 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
                 {bonuses.dailyOrderLimit > 1 && isBusinessReady
                   ? `Até ${bonuses.dailyOrderLimit} pedidos/dia`
                   : '1 ação principal por dia'}
+              </span>
+              <span className="text-slate-600 hidden sm:inline">·</span>
+              <span className="text-sky-300/90 font-normal hidden sm:inline">
+                Hoje: {todayWeatherLabel} · Amanhã: {tomorrowForecast.label}
               </span>
             </div>
             <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
@@ -225,6 +258,23 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
           >
             <Store className="w-3.5 h-3.5 text-amber-400" />
             <span>Operação</span>
+          </button>
+
+          <button
+            onClick={() => {
+              sound.playClick();
+              setActiveTab('funcionarios');
+            }}
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+              activeTab === 'funcionarios'
+                ? 'bg-slate-800 text-white shadow-xs border border-slate-700'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <UserPlus className="w-3.5 h-3.5 text-emerald-400" />
+            <span>
+              Funcionários ({hiredStaffIds.length}/{STAFF_ROSTER.length})
+            </span>
           </button>
 
           <button
@@ -712,7 +762,22 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {onOpenStaff && (
+                    <button
+                      onClick={() => {
+                        sound.playClick();
+                        onOpenStaff();
+                      }}
+                      className="px-3.5 py-2 text-xs font-bold text-emerald-300 bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-700/60 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm"
+                    >
+                      <Users className="w-4 h-4 text-emerald-400" />
+                      <span>
+                        Equipe 3D{(gameData.hiredStaff?.length || 0) > 0 ? ` (${gameData.hiredStaff!.length})` : ''}
+                      </span>
+                    </button>
+                  )}
+
                   {onOpenUpgrades && (
                     <button
                       onClick={() => {
@@ -923,6 +988,217 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* ABA 3B: CONTRATAR FUNCIONÁRIOS (BALCONISTAS & AUXILIARES 3D) */}
+          {activeTab === 'funcionarios' && (
+            <div className="space-y-4">
+              <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                    <Users className="w-4 h-4 text-emerald-400" />
+                    <span>Contratar Funcionários da Loja 3D</span>
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300 font-mono-numbers">
+                    <span>
+                      Balconistas: <strong className="text-sky-400">{staffSummary.balconistasCount}/2</strong>
+                    </span>
+                    <span className="text-slate-700" aria-hidden="true">·</span>
+                    <span>
+                      Auxiliares: <strong className="text-emerald-400">{staffSummary.auxiliaresCount}/2</strong>
+                    </span>
+                    <span className="text-slate-700" aria-hidden="true">·</span>
+                    <span>
+                      Folha:{' '}
+                      <strong className="text-amber-300">
+                        {formatBRL(Math.round(staffSummary.dailyPayroll * (1 - bonuses.fixedCostDiscountRatio)))}/dia
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+
+                {onToggleAutoServe && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sound.playClick();
+                      onToggleAutoServe();
+                    }}
+                    className={`px-3 py-2 rounded-lg text-xs font-bold border flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      autoServeByStaff
+                        ? 'bg-emerald-950/60 border-emerald-600/60 text-emerald-300 hover:bg-emerald-900/60'
+                        : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    {autoServeByStaff ? (
+                      <>
+                        <Play className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Atendimento 3D: Ativo</span>
+                      </>
+                    ) : (
+                      <>
+                        <Pause className="w-3.5 h-3.5 text-amber-400" />
+                        <span>Atendimento 3D: Pausado</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {STAFF_ROSTER.map((candidate) => {
+                  const isHired = hiredStaffIds.includes(candidate.id);
+                  const currentLevel = gameData.businessLevel || 1;
+                  const levelMet = currentLevel >= candidate.minBusinessLevel;
+                  const hasMoney = gameData.money >= candidate.hiringCost;
+                  const canHire = !isHired && levelMet && hasMoney;
+                  const isBalconista = candidate.role === 'balconista';
+                  const effectiveSalary = Math.round(
+                    candidate.dailySalary * (1 - bonuses.fixedCostDiscountRatio)
+                  );
+                  const badgeHex = `#${candidate.shirtAccentHex.toString(16).padStart(6, '0')}`;
+
+                  return (
+                    <div
+                      key={candidate.id}
+                      className={`p-4 rounded-xl border flex flex-col justify-between transition-colors ${
+                        isHired
+                          ? 'bg-emerald-950/20 border-emerald-600/50'
+                          : canHire
+                          ? 'bg-slate-800/60 border-slate-700 hover:border-slate-500'
+                          : 'bg-slate-900/60 border-slate-800 opacity-80'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div
+                              className="w-10 h-10 rounded-lg border border-white/15 flex items-center justify-center text-white shrink-0"
+                              style={{ backgroundColor: badgeHex }}
+                            >
+                              {isBalconista ? (
+                                <Briefcase className="w-4 h-4" />
+                              ) : (
+                                <Package className="w-4 h-4" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <span
+                                className={`text-[11px] font-semibold block ${
+                                  isBalconista ? 'text-sky-400' : 'text-emerald-400'
+                                }`}
+                              >
+                                {candidate.roleTitle} · Nv. {candidate.minBusinessLevel}+
+                              </span>
+                              <h4 className="text-sm font-bold text-white truncate">{candidate.name}</h4>
+                            </div>
+                          </div>
+
+                          {isHired ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400 shrink-0">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Contratado</span>
+                            </span>
+                          ) : !levelMet ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-300 shrink-0">
+                              <Lock className="w-3 h-3" />
+                              <span>Nv. {candidate.minBusinessLevel}</span>
+                            </span>
+                          ) : null}
+                        </div>
+
+                        <p className="text-xs text-slate-300 mt-2.5 leading-relaxed">
+                          {candidate.description}
+                        </p>
+
+                        <div className="mt-2.5 pt-2.5 border-t border-slate-800/80 space-y-1 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-400">Salário diário</span>
+                            <span className="font-mono-numbers text-amber-300 font-semibold">
+                              -{formatBRL(effectiveSalary)}/dia
+                            </span>
+                          </div>
+                          <p className="text-emerald-300 font-semibold">{candidate.benefits}</p>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 pt-3 border-t border-slate-800 flex items-center justify-between gap-2">
+                        {isHired ? (
+                          confirmDismissStaffId === candidate.id ? (
+                            <div className="flex items-center justify-between gap-2 w-full">
+                              <span className="text-xs text-amber-300">Dispensar?</span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  onClick={() => {
+                                    sound.playClick();
+                                    setConfirmDismissStaffId(null);
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-300 bg-slate-800 hover:bg-slate-700 cursor-pointer"
+                                >
+                                  Cancelar
+                                </button>
+                                <button
+                                  onClick={() => {
+                                    sound.playClick();
+                                    setConfirmDismissStaffId(null);
+                                    onDismissStaff?.(candidate);
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-lg text-xs font-bold text-white bg-red-600 hover:bg-red-500 cursor-pointer"
+                                >
+                                  Confirmar
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <span className="text-[11px] text-slate-400">Ativo na loja 3D</span>
+                              <button
+                                onClick={() => {
+                                  sound.playClick();
+                                  setConfirmDismissStaffId(candidate.id);
+                                }}
+                                className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-red-300 bg-slate-800 hover:bg-red-950/50 border border-slate-700 transition-colors flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <UserMinus className="w-3.5 h-3.5" />
+                                <span>Dispensar</span>
+                              </button>
+                            </>
+                          )
+                        ) : (
+                          <>
+                            <span className="text-xs font-mono-numbers text-slate-300">
+                              Custo: <strong className="text-emerald-400">{formatBRL(candidate.hiringCost)}</strong>
+                            </span>
+                            <button
+                              disabled={!canHire}
+                              onClick={() => {
+                                if (!canHire) return;
+                                sound.playStageUpgrade();
+                                onHireStaff?.(candidate);
+                              }}
+                              className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                                canHire
+                                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                                  : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                              }`}
+                            >
+                              <UserPlus className="w-3.5 h-3.5" />
+                              <span>
+                                {!levelMet
+                                  ? `Requer Nv. ${candidate.minBusinessLevel}`
+                                  : hasMoney
+                                  ? 'Contratar Funcionário'
+                                  : 'Saldo insuficiente'}
+                              </span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 

@@ -17,6 +17,7 @@ import {
   EnterpriseId,
   DailyEvent,
   EntrepreneurSkill,
+  StaffCandidate,
 } from '../types/game';
 
 export const INITIAL_MONEY = 500;
@@ -756,52 +757,52 @@ export const BUSINESS_LEVELS: Record<number, BusinessLevelInfo> = {
   1: {
     level: 1,
     title: 'Negócio Iniciante',
-    description: 'Portas recém-abertas. Operação solo, clientes de bairro e margens modestas.',
+    description: 'Portas recém-abertas. Operação solo, até 3 atendimentos por dia e clientes de bairro.',
     requiredUpgradesCount: 0,
     requiredOrdersCount: 0,
     requiredReputation: 40,
     upgradeCost: 0,
-    maxDailyOrders: 2,
+    maxDailyOrders: 3,
   },
   2: {
     level: 2,
     title: 'Negócio em Crescimento',
-    description: 'Clientela fidelizada, equipamentos calibrados e primeiras encomendas de maior porte.',
+    description: 'Clientela fidelizada, equipamentos calibrados e até 4 atendimentos diários.',
     requiredUpgradesCount: 2,
-    requiredOrdersCount: 3,
+    requiredOrdersCount: 6,
     requiredReputation: 55,
     upgradeCost: 650,
-    maxDailyOrders: 3,
+    maxDailyOrders: 4,
   },
   3: {
     level: 3,
     title: 'Empresa Consolidada',
-    description: 'Marca reconhecida no distrito comercial. Contratos recorrentes e equipe auxiliar.',
+    description: 'Marca reconhecida no distrito comercial. Até 5 atendimentos/dia e contratos recorrentes.',
     requiredUpgradesCount: 5,
-    requiredOrdersCount: 8,
+    requiredOrdersCount: 16,
     requiredReputation: 70,
     upgradeCost: 1400,
-    maxDailyOrders: 4,
+    maxDailyOrders: 5,
   },
   4: {
     level: 4,
     title: 'Empresa Avançada',
-    description: 'Referência regional. Alta tecnologia, produção industrial e atendimento corporativo.',
+    description: 'Referência regional. Alta tecnologia, atendimento corporativo e até 6 atendimentos/dia.',
     requiredUpgradesCount: 8,
-    requiredOrdersCount: 15,
+    requiredOrdersCount: 30,
     requiredReputation: 82,
     upgradeCost: 2800,
-    maxDailyOrders: 5,
+    maxDailyOrders: 6,
   },
   5: {
     level: 5,
     title: 'Grande Empreendimento',
-    description: 'Líder de mercado absoluto. Produção escalável, marca respeitada em toda a cidade e altos lucros.',
+    description: 'Líder de mercado absoluto. Até 7 atendimentos/dia base (8 com estrutura completa).',
     requiredUpgradesCount: 12,
-    requiredOrdersCount: 25,
+    requiredOrdersCount: 50,
     requiredReputation: 92,
     upgradeCost: 5000,
-    maxDailyOrders: 6,
+    maxDailyOrders: 7,
   },
 };
 
@@ -912,7 +913,7 @@ export const BUSINESS_UPGRADES: BusinessUpgrade[] = [
     cost: 680,
     minBusinessLevel: 3,
     prerequisites: ['upg_atend_balcao_lounge'],
-    benefits: 'Elimina perdas de clientes impacientes e gera +15% de receita líquida.',
+    benefits: '+1 atendimento por dia, +15% de gorjetas e reduz filas no horário de pico.',
     qualityBonus: 10,
     dailyCost: 10,
     customerDemandBonus: 20,
@@ -955,7 +956,7 @@ export const BUSINESS_UPGRADES: BusinessUpgrade[] = [
     cost: 450,
     minBusinessLevel: 2,
     prerequisites: [],
-    benefits: 'Salário de R$ 35/dia. Concede +15% de qualidade mínima em qualquer pedido.',
+    benefits: 'Salário de R$ 35/dia. +1 atendimento por dia e bônus de qualidade em cada serviço.',
     qualityBonus: 15,
     dailyCost: 35,
     customerDemandBonus: 15,
@@ -998,7 +999,7 @@ export const BUSINESS_UPGRADES: BusinessUpgrade[] = [
     cost: 1100,
     minBusinessLevel: 3,
     prerequisites: [],
-    benefits: 'Permite aceitar simultaneamente até 4 pedidos no mesmo dia.',
+    benefits: '+1 atendimento por dia (até 8 no total) e maior fluxo de encomendas.',
     qualityBonus: 10,
     dailyCost: 20,
     customerDemandBonus: 35,
@@ -1672,17 +1673,47 @@ export const DAILY_EVENTS: DailyEvent[] = [
   },
 ];
 
+const EXTRA_CUSTOMER_NAMES = [
+  'Fernanda Costa',
+  'Thiago Ribeiro',
+  'Patrícia Gomes',
+  'Bruno Martins',
+  'Aline Ferreira',
+  'Diego Souza',
+  'Juliana Lima',
+  'Marcelo Rocha',
+];
+
+// Escala unitária balanceada para múltiplos atendimentos por dia (3 a 8 clientes/dia)
+const BALANCED_ORDER_UNIT_SCALE = 0.62;
+
 export function generateDailyOrders(
   enterpriseId: EnterpriseId,
   level: number,
   reputation: number,
   purchasedUpgrades: string[] = [],
-  activeEvent?: DailyEvent | null
+  activeEvent?: DailyEvent | null,
+  unlockedSkills: string[] = [],
+  hiredStaff: string[] = []
 ): CustomerOrder[] {
   const templates = CUSTOMER_ORDER_TEMPLATES[enterpriseId] || CUSTOMER_ORDER_TEMPLATES['grafica'];
   const hasCorporateTraffic = purchasedUpgrades.includes('upg_mkt_trafego_pago');
   const hasWholesale = purchasedUpgrades.includes('upg_prod_estoque_atacado');
+  const hasHelper = purchasedUpgrades.includes('upg_func_ajudante');
   const hasAnnex = purchasedUpgrades.includes('upg_exp_deposito_anexo');
+  const hasTotem = purchasedUpgrades.includes('upg_atend_totem_digital');
+  const hasHighTicketSkill = unlockedSkills.includes('skill_vnd_fechamento_alto_ticket');
+  const hasVitrineSkill = unlockedSkills.includes('skill_mkt_vitrine_magnetica');
+  const hasStrategicBuyingSkill = unlockedSkills.includes('skill_adm_compras_estrategicas');
+
+  let staffExtraSlots = 0;
+  let staffSuppliesDiscount = 0;
+  for (const staffId of hiredStaff) {
+    const member = STAFF_ROSTER.find((s) => s.id === staffId);
+    if (!member) continue;
+    staffExtraSlots += member.extraDailyOrders;
+    staffSuppliesDiscount += member.suppliesDiscountRatio;
+  }
 
   // Filtrar pool: pedidos corporativos VIP mais comuns com tráfego pago ou nível >= 2
   const eligiblePool =
@@ -1698,41 +1729,79 @@ export function generateDailyOrders(
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
 
-  const baseMax = BUSINESS_LEVELS[level]?.maxDailyOrders ?? Math.min(4, Math.max(2, level + 1));
-  const maxOrders = Math.min(pool.length, Math.min(6, baseMax + (hasAnnex ? 1 : 0)));
+  const baseMax = BUSINESS_LEVELS[level]?.maxDailyOrders ?? Math.min(7, Math.max(3, level + 2));
+  const extraSlots =
+    (hasHelper ? 1 : 0) +
+    (hasAnnex ? 1 : 0) +
+    (hasTotem ? 1 : 0) +
+    (hasHighTicketSkill ? 1 : 0) +
+    staffExtraSlots;
+  const dailyCapacity = Math.min(8, baseMax + extraSlots);
+  // Gera fila suficiente para preencher toda a capacidade diária (mínimo 3 pedidos)
+  const maxOrders = Math.min(8, Math.max(3, dailyCapacity));
 
-  // Soma real do customerDemandBonus das melhorias compradas
+  // Soma real do customerDemandBonus das melhorias compradas + Marketing passivo
   const totalDemandBonus = purchasedUpgrades.reduce((acc, upgId) => {
     const found = BUSINESS_UPGRADES.find((u) => u.id === upgId);
     return acc + (found?.customerDemandBonus ?? 0);
   }, 0);
-  const demandMultiplier = 1 + totalDemandBonus / 250;
+  const demandMultiplier = 1 + totalDemandBonus / 250 + (hasVitrineSkill ? 0.12 : 0);
   const eventBudgetMult = activeEvent?.orderBudgetMultiplier ?? 1;
   const eventSuppliesMult = activeEvent?.suppliesCostMultiplier ?? 1;
-  const wholesaleMult = hasWholesale ? 0.75 : 1;
+  const totalSuppliesDiscount = Math.min(
+    0.48,
+    (hasWholesale ? 0.25 : 0) + (hasStrategicBuyingSkill ? 0.12 : 0) + staffSuppliesDiscount
+  );
+  const suppliesDiscountMult = 1 - totalSuppliesDiscount;
 
   const results: CustomerOrder[] = [];
   const nonce = Date.now();
 
   for (let i = 0; i < maxOrders; i++) {
     const tmpl = pool[i % pool.length];
-    const levelMultiplier = 1 + (level - 1) * 0.2;
-    const repMultiplier = 0.85 + (reputation / 100) * 0.3;
+    const isExtraCycle = i >= pool.length;
+    const varietyFactor = isExtraCycle ? 0.94 + ((i * 7) % 13) * 0.01 : 1;
+    const levelMultiplier = 1 + (level - 1) * 0.16;
+    const repMultiplier = 0.88 + (reputation / 100) * 0.24;
     const finalBudget = Math.max(
-      50,
-      Math.round(tmpl.budget * levelMultiplier * repMultiplier * demandMultiplier * eventBudgetMult)
+      45,
+      Math.round(
+        tmpl.budget *
+          BALANCED_ORDER_UNIT_SCALE *
+          varietyFactor *
+          levelMultiplier *
+          repMultiplier *
+          demandMultiplier *
+          eventBudgetMult
+      )
     );
     const finalSupplies = Math.max(
       10,
-      Math.round(tmpl.suppliesCost * levelMultiplier * 0.9 * wholesaleMult * eventSuppliesMult)
+      Math.round(
+        tmpl.suppliesCost *
+          BALANCED_ORDER_UNIT_SCALE *
+          varietyFactor *
+          levelMultiplier *
+          0.9 *
+          suppliesDiscountMult *
+          eventSuppliesMult
+      )
     );
 
     results.push({
       ...tmpl,
+      customerName: isExtraCycle
+        ? EXTRA_CUSTOMER_NAMES[(i + level) % EXTRA_CUSTOMER_NAMES.length]
+        : tmpl.customerName,
       id: `ord_${nonce}_${i}_${Math.floor(Math.random() * 1000)}`,
       budget: finalBudget,
       suppliesCost: finalSupplies,
-      tipMax: Math.round(tmpl.tipMax * levelMultiplier * demandMultiplier),
+      tipMax: Math.max(
+        10,
+        Math.round(tmpl.tipMax * BALANCED_ORDER_UNIT_SCALE * levelMultiplier * demandMultiplier)
+      ),
+      repGainOnSuccess: Math.max(1, Math.round(tmpl.repGainOnSuccess * 0.55)),
+      repLossOnFailure: Math.max(1, Math.round(tmpl.repLossOnFailure * 0.65)),
     });
   }
 
@@ -1740,34 +1809,191 @@ export function generateDailyOrders(
 }
 
 export const ENTREPRENEUR_SKILLS: EntrepreneurSkill[] = [
+  // Ramo: Administração (3 Níveis)
   {
     id: 'skill_adm_controle_caixa',
     category: 'Administração',
+    tier: 1,
     name: 'Controle de Caixa Enxuto',
-    description: 'Reduz pequenos desperdícios operacionais e melhora a previsibilidade diária.',
+    description: 'Elimina vazamentos financeiros no fechamento diário e disciplina gastos recorrentes.',
     cost: 180,
     prerequisites: [],
     icon: 'Calculator',
-    effectText: '-10% nos custos fixos operacionais diários.',
+    effectText: '-15% nos custos fixos diários (energia elétrica e folha salarial).',
   },
+  {
+    id: 'skill_adm_compras_estrategicas',
+    category: 'Administração',
+    tier: 2,
+    name: 'Compras Estratégicas',
+    description: 'Negocia lotes menores direto com fornecedores para reduzir o custo de cada pedido.',
+    cost: 380,
+    prerequisites: ['skill_adm_controle_caixa'],
+    icon: 'TrendingUp',
+    effectText: '-12% no custo de insumos em todos os pedidos e ciclos operacionais.',
+  },
+  {
+    id: 'skill_adm_gestao_enxuta',
+    category: 'Administração',
+    tier: 3,
+    name: 'Gestão Enxuta & Processos',
+    description: 'Padroniza fluxos internos para cortar retrabalho e otimizar a operação da equipe.',
+    cost: 680,
+    prerequisites: ['skill_adm_compras_estrategicas'],
+    icon: 'ShieldCheck',
+    effectText: '-30% em desperdício por falha e -15% extra nos custos fixos diários.',
+  },
+
+  // Ramo: Vendas (3 Níveis)
   {
     id: 'skill_vnd_negociacao',
     category: 'Vendas',
+    tier: 1,
     name: 'Negociação Consultiva',
-    description: 'Melhora a apresentação de propostas e aumenta o valor percebido dos serviços.',
+    description: 'Apresenta diferenciais com clareza para valorizar o preço final dos serviços.',
     cost: 220,
     prerequisites: [],
     icon: 'Handshake',
-    effectText: '+8% de receita bruta em pedidos concluídos.',
+    effectText: '+8% de margem extra em todos os pedidos e ciclos concluídos.',
   },
+  {
+    id: 'skill_vnd_atendimento_premium',
+    category: 'Vendas',
+    tier: 2,
+    name: 'Atendimento Memorável',
+    description: 'Cria uma experiência acolhedora no balcão que converte clientes satisfeitos em gorjetas.',
+    cost: 420,
+    prerequisites: ['skill_vnd_negociacao'],
+    icon: 'DollarSign',
+    effectText: '+25% nas gorjetas e +5 pontos de qualidade nos atendimentos.',
+  },
+  {
+    id: 'skill_vnd_fechamento_alto_ticket',
+    category: 'Vendas',
+    tier: 3,
+    name: 'Fechamento de Alto Ticket',
+    description: 'Domina combos e vendas adicionais rápidas sem atrasar o ritmo do balcão.',
+    cost: 750,
+    prerequisites: ['skill_vnd_atendimento_premium'],
+    icon: 'Award',
+    effectText: '+12% de margem adicional e +1 atendimento por dia (até o teto de 8).',
+  },
+
+  // Ramo: Marketing (3 Níveis)
   {
     id: 'skill_mkt_presenca_local',
     category: 'Marketing',
+    tier: 1,
     name: 'Presença de Bairro',
-    description: 'Fortalece o boca a boca local e atrai clientes recorrentes.',
+    description: 'Ativa indicações orgânicas no comércio local e acelera o reconhecimento da loja.',
     cost: 240,
     prerequisites: [],
     icon: 'Megaphone',
-    effectText: '+15% no ganho de reputação em entregas bem-sucedidas.',
+    effectText: '+20% no ganho de reputação em entregas bem-sucedidas.',
+  },
+  {
+    id: 'skill_mkt_vitrine_magnetica',
+    category: 'Marketing',
+    tier: 2,
+    name: 'Vitrine Magnética',
+    description: 'Transforma a fachada e o posicionamento da marca em ímã de pedidos maiores.',
+    cost: 450,
+    prerequisites: ['skill_mkt_presenca_local'],
+    icon: 'Globe',
+    effectText: '+12% no orçamento dos clientes atraídos para a loja.',
+  },
+  {
+    id: 'skill_mkt_autoridade_marca',
+    category: 'Marketing',
+    tier: 3,
+    name: 'Autoridade de Marca',
+    description: 'Consolida a confiança do público, protegendo sua reputação mesmo em dias difíceis.',
+    cost: 780,
+    prerequisites: ['skill_mkt_vitrine_magnetica'],
+    icon: 'Star',
+    effectText: '+25% extra no ganho de reputação e -35% de perda em falhas.',
+  },
+];
+
+export const STAFF_ROSTER: StaffCandidate[] = [
+  {
+    id: 'staff_balconista_1',
+    name: 'Camila Rocha',
+    role: 'balconista',
+    roleTitle: 'Balconista Júnior',
+    description: 'Recepciona clientes na fila, opera o caixa atrás do balcão e organiza as entregas.',
+    workstationLabel: 'Balcão de Operações & Caixa',
+    hiringCost: 280,
+    dailySalary: 28,
+    minBusinessLevel: 1,
+    benefits: '+1 atendimento/dia, +4 de qualidade e +10% nas gorjetas.',
+    qualityBonus: 4,
+    extraDailyOrders: 1,
+    tipBonusRatio: 0.1,
+    suppliesDiscountRatio: 0,
+    wasteReductionRatio: 0,
+    shirtAccentHex: 0x0ea5e9,
+    skinHex: 0xe6b58a,
+    hairHex: 0x2a1b14,
+  },
+  {
+    id: 'staff_auxiliar_1',
+    name: 'Lucas Ferreira',
+    role: 'auxiliar',
+    roleTitle: 'Auxiliar de Operações',
+    description: 'Circula entre estoque, bancada e balcão repondo insumos e mantendo o salão pronto.',
+    workstationLabel: 'Reposição de Estoque & Bancada',
+    hiringCost: 250,
+    dailySalary: 24,
+    minBusinessLevel: 1,
+    benefits: '-10% no custo de insumos e +5 de qualidade nos atendimentos.',
+    qualityBonus: 5,
+    extraDailyOrders: 0,
+    tipBonusRatio: 0,
+    suppliesDiscountRatio: 0.1,
+    wasteReductionRatio: 0,
+    shirtAccentHex: 0x10b981,
+    skinHex: 0xc68652,
+    hairHex: 0x0f172a,
+  },
+  {
+    id: 'staff_balconista_2',
+    name: 'Rafael Mendes',
+    role: 'balconista',
+    roleTitle: 'Balconista Sênior',
+    description: 'Atende clientes VIP com prancheta na mão, agiliza a fila e eleva a satisfação geral.',
+    workstationLabel: 'Recepção da Fila & Balcão VIP',
+    hiringCost: 520,
+    dailySalary: 45,
+    minBusinessLevel: 2,
+    benefits: '+1 atendimento/dia, +6 de qualidade e +15% nas gorjetas.',
+    qualityBonus: 6,
+    extraDailyOrders: 1,
+    tipBonusRatio: 0.15,
+    suppliesDiscountRatio: 0,
+    wasteReductionRatio: 0,
+    shirtAccentHex: 0x6366f1,
+    skinHex: 0xf3cfb6,
+    hairHex: 0x451a03,
+  },
+  {
+    id: 'staff_auxiliar_2',
+    name: 'Beatriz Santos',
+    role: 'auxiliar',
+    roleTitle: 'Auxiliar de Produção',
+    description: 'Acompanha equipamentos técnicos, confere acabamento e corta desperdícios de material.',
+    workstationLabel: 'Equipamentos Técnicos & Conferência',
+    hiringCost: 480,
+    dailySalary: 40,
+    minBusinessLevel: 2,
+    benefits: '-18% de desperdício por falha e +7 de qualidade nos serviços.',
+    qualityBonus: 7,
+    extraDailyOrders: 0,
+    tipBonusRatio: 0,
+    suppliesDiscountRatio: 0,
+    wasteReductionRatio: 0.18,
+    shirtAccentHex: 0xf59e0b,
+    skinHex: 0x8d5524,
+    hairHex: 0x1c1411,
   },
 ];

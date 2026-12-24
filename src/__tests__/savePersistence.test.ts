@@ -104,7 +104,7 @@ describe('Persistência IndexedDB (Dexie), Migração e Backup JSON', () => {
     expect(await loadGame('slot_2')).not.toBeNull();
   });
 
-  it('exporta e importa backup JSON com validação Zod e rejeita arquivos corrompidos', async () => {
+  it('exporta e importa backup JSON com validação Zod, preservando habilidades e equipe contratada', async () => {
     const original = migrateAndValidateSave({
       playerName: 'Roberto',
       businessName: 'TechFix Assistência',
@@ -112,6 +112,8 @@ describe('Persistência IndexedDB (Dexie), Migração e Backup JSON', () => {
       money: 930.25,
       day: 9,
       completedActions: ['retirar_entulho', 'fazer_limpeza'],
+      unlockedSkills: ['skill_adm_controle_caixa', 'skill_vnd_negociacao'],
+      hiredStaff: ['staff_balconista_1', 'staff_auxiliar_1'],
       currentStageId: 2,
     });
 
@@ -119,9 +121,12 @@ describe('Persistência IndexedDB (Dexie), Migração e Backup JSON', () => {
     const imported = await importSaveToSlot(json, 'slot_3');
     expect(imported.businessName).toBe('TechFix Assistência');
     expect(imported.money).toBe(930.25);
+    expect(imported.unlockedSkills).toEqual(['skill_adm_controle_caixa', 'skill_vnd_negociacao']);
+    expect(imported.hiredStaff).toEqual(['staff_balconista_1', 'staff_auxiliar_1']);
 
     const fromSlot3 = await loadGame('slot_3');
     expect(fromSlot3?.day).toBe(9);
+    expect(fromSlot3?.hiredStaff).toEqual(['staff_balconista_1', 'staff_auxiliar_1']);
 
     expect(() => parseImportedSaveJson('{json-invalido')).toThrow();
     expect(() => parseImportedSaveJson(JSON.stringify({ random: true }))).toThrow();

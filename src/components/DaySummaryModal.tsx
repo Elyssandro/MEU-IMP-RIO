@@ -11,10 +11,13 @@ import {
   ArrowRight,
   TrendingUp,
   TrendingDown,
-  Sparkles,
   Award,
   Wallet,
+  Sun,
+  Wind,
+  CloudRain,
 } from 'lucide-react';
+import { getNextDayWeather } from '../game/graphics/environmentCycle';
 
 interface DaySummaryModalProps {
   summary: DayHistoryEntry;
@@ -31,6 +34,7 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
   const fixedDeductions =
     (summary.loanDeduction || 0) + (summary.utilityDeduction || 0) + (summary.wagesDeduction || 0);
   const previousBalance = Math.max(0, summary.resultingBalance - summary.financialChange + fixedDeductions);
+  const nextDayForecast = getNextDayWeather(summary.day);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-xs p-4 sm:p-6 animate-in fade-in duration-200">
@@ -157,6 +161,23 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
               R$ {summary.resultingBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
             </span>
           </div>
+        </div>
+
+        {/* Previsão do Tempo para o Próximo Dia */}
+        <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-xs">
+          <span className="text-slate-400">
+            Previsão para o Dia {summary.day + 1}
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
+            {nextDayForecast.weather === 'rain' ? (
+              <CloudRain className="w-4 h-4 text-sky-400" />
+            ) : nextDayForecast.weather === 'breeze' ? (
+              <Wind className="w-4 h-4 text-teal-300" />
+            ) : (
+              <Sun className="w-4 h-4 text-amber-300" />
+            )}
+            <span>{nextDayForecast.label}</span>
+          </span>
         </div>
 
         {/* Botão de Avanço do Dia */}

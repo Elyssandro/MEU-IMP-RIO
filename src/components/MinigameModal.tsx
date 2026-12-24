@@ -302,17 +302,19 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
       let tipAmount = 0;
       let reputationChange = 0;
 
+      const totalRepGainMult = reputationGainMultiplier * (bonuses.reputationGainMultiplier ?? 1);
+
       if (boostedScore >= excellentThreshold) {
         band = 'excelente';
         tipAmount = Math.round(order.tipMax * (boostedScore / 100) * bonuses.tipMultiplier);
-        reputationChange = Math.round((order.repGainOnSuccess + 2) * reputationGainMultiplier);
+        reputationChange = Math.round((order.repGainOnSuccess + 2) * totalRepGainMult);
         feedbackMessage =
           'Execução magistral! O cliente ficou fascinado com o acabamento de primeira linha e deixou uma generosa gorjeta.';
         sound.playStageUpgrade();
       } else if (boostedScore >= goodThreshold) {
         band = 'bom';
         tipAmount = Math.round(order.tipMax * 0.35 * bonuses.tipMultiplier);
-        reputationChange = Math.round(order.repGainOnSuccess * reputationGainMultiplier);
+        reputationChange = Math.round(order.repGainOnSuccess * totalRepGainMult);
         feedbackMessage =
           'Serviço bem executado dentro dos padrões exigidos. O cliente aprovou a entrega com satisfação.';
         sound.playSuccess();
@@ -320,7 +322,10 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
         band = 'ruim';
         const baseWaste = order.suppliesCost * 0.45;
         wasteCost = Math.round(baseWaste * (1 - bonuses.wasteReductionRatio));
-        reputationChange = -order.repLossOnFailure;
+        reputationChange = -Math.max(
+          1,
+          Math.round(order.repLossOnFailure * (1 - (bonuses.reputationLossReductionRatio ?? 0)))
+        );
         feedbackMessage = `O resultado (${boostedScore}/100) ficou abaixo da exigência de ${order.customerName} (mínimo ${goodThreshold}). Houve retrabalho e desperdício de insumos.`;
         sound.playError();
       }

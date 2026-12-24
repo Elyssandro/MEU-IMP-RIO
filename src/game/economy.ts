@@ -5,9 +5,12 @@
 
 import {
   ActiveLoan,
+  CustomerOrder,
   DailyEvent,
   GameObjective,
   GameSaveData,
+  MinigameBand,
+  MinigameResult,
   PropertyStageId,
 } from '../types/game';
 import {
@@ -15,8 +18,34 @@ import {
   BUSINESS_UPGRADES,
   DAILY_EVENTS,
   GAME_OBJECTIVES,
+  STAFF_ROSTER,
 } from './constants';
 import { addMoney, clampNonNegativeMoney, multiplyMoney, subtractMoney } from './money';
+
+export interface SkillBonusesSummary {
+  fixedCostDiscountRatio: number;
+  suppliesDiscountRatio: number;
+  wasteReductionRatio: number;
+  netMarginBonusRatio: number;
+  tipBonusRatio: number;
+  qualityBonusPoints: number;
+  extraDailyOrders: number;
+  demandBonusRatio: number;
+  reputationGainBonusRatio: number;
+  reputationLossReductionRatio: number;
+}
+
+export interface StaffBonusesSummary {
+  activeCount: number;
+  balconistasCount: number;
+  auxiliaresCount: number;
+  dailyPayroll: number;
+  qualityBonusPoints: number;
+  extraDailyOrders: number;
+  tipBonusRatio: number;
+  suppliesDiscountRatio: number;
+  wasteReductionRatio: number;
+}
 
 export interface BusinessBonuses {
   qualityBonusPoints: number;
@@ -25,62 +54,169 @@ export interface BusinessBonuses {
   tipMultiplier: number;
   netMarginBonusRatio: number;
   wasteReductionRatio: number;
+  fixedCostDiscountRatio: number;
+  reputationGainMultiplier: number;
+  reputationLossReductionRatio: number;
   dailyOrderLimit: number;
   dailyWages: number;
   hasCorporateTraffic: boolean;
 }
 
+export function computeSkillBonuses(unlockedSkills: string[] = []): SkillBonusesSummary {
+  const unlocked = new Set(unlockedSkills);
+  return {
+    fixedCostDiscountRatio: Number(
+      (
+        (unlocked.has('skill_adm_controle_caixa') ? 0.15 : 0) +
+        (unlocked.has('skill_adm_gestao_enxuta') ? 0.15 : 0)
+      ).toFixed(2)
+    ),
+    suppliesDiscountRatio: unlocked.has('skill_adm_compras_estrategicas') ? 0.12 : 0,
+    wasteReductionRatio: unlocked.has('skill_adm_gestao_enxuta') ? 0.3 : 0,
+    netMarginBonusRatio: Number(
+      (
+        (unlocked.has('skill_vnd_negociacao') ? 0.08 : 0) +
+        (unlocked.has('skill_vnd_fechamento_alto_ticket') ? 0.12 : 0)
+      ).toFixed(2)
+    ),
+    tipBonusRatio: unlocked.has('skill_vnd_atendimento_premium') ? 0.25 : 0,
+    qualityBonusPoints: unlocked.has('skill_vnd_atendimento_premium') ? 5 : 0,
+    extraDailyOrders: unlocked.has('skill_vnd_fechamento_alto_ticket') ? 1 : 0,
+    demandBonusRatio: unlocked.has('skill_mkt_vitrine_magnetica') ? 0.12 : 0,
+    reputationGainBonusRatio: Number(
+      (
+        (unlocked.has('skill_mkt_presenca_local') ? 0.2 : 0) +
+        (unlocked.has('skill_mkt_autoridade_marca') ? 0.25 : 0)
+      ).toFixed(2)
+    ),
+    reputationLossReductionRatio: unlocked.has('skill_mkt_autoridade_marca') ? 0.35 : 0,
+  };
+}
+
+export function computeStaffBonuses(hiredStaff: string[] = []): StaffBonusesSummary {
+  const uniqueIds = new Set(hiredStaff);
+  let activeCount = 0;
+  let balconistasCount = 0;
+  let auxiliaresCount = 0;
+  let dailyPayroll = 0;
+  let qualityBonusPoints = 0;
+  let extraDailyOrders = 0;
+  let tipBonusRatio = 0;
+  let suppliesDiscountRatio = 0;
+  let wasteReductionRatio = 0;
+
+  for (const id of uniqueIds) {
+    const member = STAFF_ROSTER.find((s) => s.id === id);
+    if (!member) continue;
+    activeCount += 1;
+    if (member.role === 'balconista') balconistasCount += 1;
+    if (member.role === 'auxiliar') auxiliaresCount += 1;
+    dailyPayroll = addMoney(dailyPayroll, member.dailySalary);
+    qualityBonusPoints += member.qualityBonus;
+    extraDailyOrders += member.extraDailyOrders;
+    tipBonusRatio += member.tipBonusRatio;
+    suppliesDiscountRatio += member.suppliesDiscountRatio;
+    wasteReductionRatio += member.wasteReductionRatio;
+  }
+
+  return {
+    activeCount,
+    balconistasCount,
+    auxiliaresCount,
+    dailyPayroll,
+    qualityBonusPoints,
+    extraDailyOrders,
+    tipBonusRatio: Number(tipBonusRatio.toFixed(2)),
+    suppliesDiscountRatio: Number(suppliesDiscountRatio.toFixed(2)),
+    wasteReductionRatio: Number(wasteReductionRatio.toFixed(2)),
+  };
+}
+
 /**
- * Calcula todos os bônus reais concedidos pelo nível empresarial e melhorias adquiridas.
+ * Calcula todos os bônus reais concedidos pelo nível empresarial, melhorias,
+ * árvore de habilidades do empreendedor e equipe contratada (balconistas e auxiliares).
  */
 export function computeBusinessBonuses(
   businessLevel: number,
-  purchasedUpgrades: string[] = []
+  purchasedUpgrades: string[] = [],
+  unlockedSkills: string[] = [],
+  hiredStaff: string[] = []
 ): BusinessBonuses {
   const owned = new Set(purchasedUpgrades);
+  const skills = computeSkillBonuses(unlockedSkills);
+  const staff = computeStaffBonuses(hiredStaff);
 
   let rawQuality = 0;
   let totalDemandBonus = 0;
-  let dailyWages = 0;
+  let rawDailyWages = staff.dailyPayroll;
 
   for (const upgId of owned) {
     const found = BUSINESS_UPGRADES.find((u) => u.id === upgId);
     if (!found) continue;
     rawQuality += found.qualityBonus;
     totalDemandBonus += found.customerDemandBonus;
-    dailyWages = addMoney(dailyWages, found.dailyCost);
+    rawDailyWages = addMoney(rawDailyWages, found.dailyCost);
   }
 
-  // Pontos de qualidade reais (0 a 25) somados à nota 0..100 nos minigames
+  // Pontos de qualidade reais (0 a 32) somados à nota 0..100 nos minigames
   const levelQuality = Math.max(0, businessLevel - 1) * 3;
   const upgradeQuality = Math.round(rawQuality * 0.2);
-  const qualityBonusPoints = Math.min(25, levelQuality + upgradeQuality);
+  const qualityBonusPoints = Math.min(
+    32,
+    levelQuality + upgradeQuality + skills.qualityBonusPoints + staff.qualityBonusPoints
+  );
 
-  const demandMultiplier = Number((1 + totalDemandBonus / 250).toFixed(3));
-  const suppliesDiscountRatio = owned.has('upg_prod_estoque_atacado') ? 0.25 : 0;
+  const demandMultiplier = Number((1 + totalDemandBonus / 250 + skills.demandBonusRatio).toFixed(3));
+  const suppliesDiscountRatio = Number(
+    Math.min(
+      0.48,
+      (owned.has('upg_prod_estoque_atacado') ? 0.25 : 0) +
+        skills.suppliesDiscountRatio +
+        staff.suppliesDiscountRatio
+    ).toFixed(2)
+  );
   const tipMultiplier = Number(
     (
       1 +
       (owned.has('upg_atend_balcao_lounge') ? 0.25 : 0) +
-      (owned.has('upg_atend_totem_digital') ? 0.15 : 0)
+      (owned.has('upg_atend_totem_digital') ? 0.15 : 0) +
+      skills.tipBonusRatio +
+      staff.tipBonusRatio
     ).toFixed(2)
   );
   const netMarginBonusRatio = Number(
     (
       (owned.has('upg_prod_linha_otimizada') ? 0.12 : 0) +
-      (owned.has('upg_tec_pdv_cloud') ? 0.08 : 0)
+      (owned.has('upg_tec_pdv_cloud') ? 0.08 : 0) +
+      skills.netMarginBonusRatio
     ).toFixed(2)
   );
   const wasteReductionRatio = Number(
-    (
+    Math.min(
+      0.75,
       (owned.has('upg_equip_calibrador') ? 0.3 : 0) +
-      (owned.has('upg_tec_pdv_cloud') ? 0.2 : 0)
+        (owned.has('upg_tec_pdv_cloud') ? 0.2 : 0) +
+        skills.wasteReductionRatio +
+        staff.wasteReductionRatio
     ).toFixed(2)
   );
 
-  // Capacidade de pedidos executáveis no mesmo dia
-  const baseLimit = businessLevel >= 5 ? 3 : businessLevel >= 3 ? 2 : 1;
-  const dailyOrderLimit = Math.min(4, baseLimit + (owned.has('upg_exp_deposito_anexo') ? 1 : 0));
+  const dailyWages =
+    skills.fixedCostDiscountRatio > 0
+      ? clampNonNegativeMoney(multiplyMoney(rawDailyWages, 1 - skills.fixedCostDiscountRatio))
+      : rawDailyWages;
+
+  // Capacidade balanceada de atendimentos executáveis no mesmo dia (3 no Nv.1 até 8 no ápice)
+  const baseLimit =
+    BUSINESS_LEVELS[businessLevel]?.maxDailyOrders ??
+    Math.min(7, Math.max(3, businessLevel + 2));
+  const extraCapacity =
+    (owned.has('upg_func_ajudante') ? 1 : 0) +
+    (owned.has('upg_exp_deposito_anexo') ? 1 : 0) +
+    (owned.has('upg_atend_totem_digital') ? 1 : 0) +
+    skills.extraDailyOrders +
+    staff.extraDailyOrders;
+  const dailyOrderLimit = Math.min(8, baseLimit + extraCapacity);
 
   return {
     qualityBonusPoints,
@@ -89,6 +225,9 @@ export function computeBusinessBonuses(
     tipMultiplier,
     netMarginBonusRatio,
     wasteReductionRatio,
+    fixedCostDiscountRatio: skills.fixedCostDiscountRatio,
+    reputationGainMultiplier: Number((1 + skills.reputationGainBonusRatio).toFixed(2)),
+    reputationLossReductionRatio: skills.reputationLossReductionRatio,
     dailyOrderLimit,
     dailyWages,
     hasCorporateTraffic: owned.has('upg_mkt_trafego_pago'),
@@ -158,7 +297,10 @@ export function computeDailyClosing(
   gameData: Pick<
     GameSaveData,
     'money' | 'reputation' | 'loans' | 'completedActions' | 'purchasedUpgrades' | 'businessLevel'
-  >,
+  > & {
+    unlockedSkills?: string[];
+    hiredStaff?: string[];
+  },
   activeEvent: DailyEvent | null
 ): DailyClosingResult {
   let balance = gameData.money;
@@ -187,16 +329,26 @@ export function computeDailyClosing(
     }
   }
 
+  const bonuses = computeBusinessBonuses(
+    gameData.businessLevel || 1,
+    gameData.purchasedUpgrades,
+    gameData.unlockedSkills,
+    gameData.hiredStaff
+  );
+
   let utilityDeduction = 0;
   if (gameData.completedActions.includes('consertar_eletricidade')) {
     const baseUtility = 10;
     const extraUtility = activeEvent?.extraUtilityCost ?? 0;
-    const totalUtility = addMoney(baseUtility, extraUtility);
+    const rawUtility = addMoney(baseUtility, extraUtility);
+    const totalUtility =
+      bonuses.fixedCostDiscountRatio > 0
+        ? clampNonNegativeMoney(multiplyMoney(rawUtility, 1 - bonuses.fixedCostDiscountRatio))
+        : rawUtility;
     utilityDeduction = Math.min(balance, totalUtility);
     balance = clampNonNegativeMoney(subtractMoney(balance, totalUtility));
   }
 
-  const bonuses = computeBusinessBonuses(gameData.businessLevel || 1, gameData.purchasedUpgrades);
   let wagesDeduction = 0;
   if (bonuses.dailyWages > 0) {
     wagesDeduction = Math.min(balance, bonuses.dailyWages);
@@ -258,4 +410,65 @@ export function canLevelUpBusiness(gameData: GameSaveData): boolean {
     (gameData.reputation ?? 50) >= next.requiredReputation &&
     gameData.money >= next.upgradeCost
   );
+}
+
+/**
+ * Calcula o resultado financeiro e de reputação quando um balconista 3D
+ * conclui um atendimento no balcão durante o expediente.
+ */
+export function computeStaffOrderResult(
+  order: CustomerOrder,
+  staffBaseScore: number,
+  staffName: string,
+  bonuses: BusinessBonuses,
+  eventRepMultiplier = 1
+): MinigameResult {
+  const clampedRaw = Math.max(60, Math.min(95, Math.round(staffBaseScore)));
+  const boostedScore = Math.min(100, clampedRaw + bonuses.qualityBonusPoints);
+  const goodThreshold = order.minScoreForSuccess;
+  const excellentThreshold = Math.min(92, Math.max(82, goodThreshold + 12));
+  const totalRepGainMult = eventRepMultiplier * (bonuses.reputationGainMultiplier ?? 1);
+
+  let band: MinigameBand = 'bom';
+  let tipAmount = 0;
+  let wasteCost = 0;
+  let reputationChange = 0;
+  let feedbackMessage = '';
+
+  if (boostedScore >= excellentThreshold) {
+    band = 'excelente';
+    // Equipe entrega atendimento excelente (75% da gorjeta máxima manual para manter o minigame do jogador ainda mais lucrativo)
+    tipAmount = Math.round(order.tipMax * 0.75 * (boostedScore / 100) * bonuses.tipMultiplier);
+    reputationChange = Math.max(1, Math.round((order.repGainOnSuccess + 1) * totalRepGainMult));
+    feedbackMessage = `${staffName} concluiu o atendimento de ${order.customerName} com excelência no balcão 3D!`;
+  } else if (boostedScore >= goodThreshold) {
+    band = 'bom';
+    tipAmount = Math.round(order.tipMax * 0.3 * bonuses.tipMultiplier);
+    reputationChange = Math.max(1, Math.round(order.repGainOnSuccess * totalRepGainMult));
+    feedbackMessage = `${staffName} atendeu ${order.customerName} no balcão com boa qualidade.`;
+  } else {
+    band = 'ruim';
+    wasteCost = Math.round(order.suppliesCost * 0.3 * (1 - bonuses.wasteReductionRatio));
+    reputationChange = -Math.max(
+      1,
+      Math.round(order.repLossOnFailure * 0.5 * (1 - (bonuses.reputationLossReductionRatio ?? 0)))
+    );
+    feedbackMessage = `${staffName} teve dificuldade com a exigência de ${order.customerName} (${boostedScore}/100).`;
+  }
+
+  const marginBonus = band !== 'ruim' ? Math.round(order.budget * bonuses.netMarginBonusRatio) : 0;
+  const grossRevenue = addMoney(addMoney(order.budget, tipAmount), marginBonus);
+  const netProfit = subtractMoney(subtractMoney(grossRevenue, order.suppliesCost), wasteCost);
+
+  return {
+    score: boostedScore,
+    band,
+    grossRevenue,
+    netProfit,
+    tipAmount,
+    suppliesCost: order.suppliesCost,
+    wasteCost,
+    reputationChange,
+    feedbackMessage,
+  };
 }

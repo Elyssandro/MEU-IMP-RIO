@@ -46,6 +46,7 @@ interface SceneViewportProps {
   onNearbyInteractionChange?: (interaction: NearbyInteraction | null) => void;
   onWorldInteract?: (action: WorldInteractionAction, orderId?: string) => void;
   onEnvironmentChange?: (snapshot: EnvironmentSnapshot) => void;
+  onStaffCompleteOrder?: (orderId: string, staffName: string, staffScore: number) => void;
   viewportRef: React.MutableRefObject<SceneViewportHandle | null>;
 }
 
@@ -58,6 +59,7 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
   onNearbyInteractionChange,
   onWorldInteract,
   onEnvironmentChange,
+  onStaffCompleteOrder,
   viewportRef,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -68,6 +70,7 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
   const onNearbyInteractionChangeRef = useRef(onNearbyInteractionChange);
   const onWorldInteractRef = useRef(onWorldInteract);
   const onEnvironmentChangeRef = useRef(onEnvironmentChange);
+  const onStaffCompleteOrderRef = useRef(onStaffCompleteOrder);
   const initialPresetRef = useRef(initialCameraPreset);
 
   syncStateRef.current = syncState;
@@ -76,6 +79,7 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
   onNearbyInteractionChangeRef.current = onNearbyInteractionChange;
   onWorldInteractRef.current = onWorldInteract;
   onEnvironmentChangeRef.current = onEnvironmentChange;
+  onStaffCompleteOrderRef.current = onStaffCompleteOrder;
 
   const renderMode = useSettingsStore((s) => s.renderMode);
   const quality = useSettingsStore((s) => s.quality);
@@ -238,6 +242,9 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
         const renderer2d = new CityRenderer(canvas2d);
         const effectiveQuality = resolveEffectiveQuality(quality, capabilities);
         renderer2d.onPropertyClick = () => onPropertyClickRef.current();
+        renderer2d.onEnvironmentChange = (snapshot) => {
+          if (!cancelled) onEnvironmentChangeRef.current?.(snapshot);
+        };
         renderer2d.setQuality(effectiveQuality, false);
         renderer2d.syncGameState(syncStateRef.current);
         renderer2d.resize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
@@ -280,6 +287,9 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
               },
               onEnvironmentChange: (snapshot) => {
                 if (!cancelled) onEnvironmentChangeRef.current?.(snapshot);
+              },
+              onStaffCompleteOrder: (orderId, staffName, staffScore) => {
+                if (!cancelled) onStaffCompleteOrderRef.current?.(orderId, staffName, staffScore);
               },
               onContextLost: () => {
                 if (!cancelled) {

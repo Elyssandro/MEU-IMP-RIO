@@ -133,6 +133,8 @@ export const GameSaveSchema = z.object({
   claimedObjectiveIds: z.array(z.string()),
   businessLevel: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
   purchasedUpgrades: z.array(z.string()),
+  unlockedSkills: z.array(z.string()).default([]),
+  hiredStaff: z.array(z.string()).default([]),
   activeOrders: z.array(CustomerOrderSchema),
   activeEventId: z.string().nullable().optional(),
   ordersCompletedToday: z.number().int().nonnegative().optional(),
@@ -260,6 +262,12 @@ export function migrateAndValidateSave(raw: unknown): GameSaveData {
     businessLevel,
     purchasedUpgrades: Array.isArray(obj.purchasedUpgrades)
       ? obj.purchasedUpgrades.filter((x): x is string => typeof x === 'string')
+      : [],
+    unlockedSkills: Array.isArray(obj.unlockedSkills)
+      ? obj.unlockedSkills.filter((x): x is string => typeof x === 'string')
+      : [],
+    hiredStaff: Array.isArray(obj.hiredStaff)
+      ? obj.hiredStaff.filter((x): x is string => typeof x === 'string')
       : [],
     activeOrders:
       parsedOrders.length > 0

@@ -110,12 +110,25 @@ export function createDetailedCar(
   grille.position.set(2.14, 0.66, 0);
   car.add(grille);
 
-  // Faróis e lanternas
+  // Faróis, feixes noturnos e lanternas
   const lightGeo = pool.getGeometry('car_light_geo', () => new THREE.BoxGeometry(0.1, 0.18, 0.34));
+  const beamGeo = pool.getGeometry('car_headlight_beam_geo', () => new THREE.PlaneGeometry(3.2, 0.72));
+  const beamMat = pool.getBasicMaterial('car_headlight_beam', {
+    color: 0xfef9c3,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
   for (const lz of [-0.62, 0.62]) {
     const head = new THREE.Mesh(lightGeo, headlightMat);
     head.position.set(2.12, 0.72, lz);
     car.add(head);
+
+    const beam = new THREE.Mesh(beamGeo, beamMat);
+    beam.rotation.x = -Math.PI / 2;
+    beam.position.set(3.75, 0.14, lz);
+    car.add(beam);
 
     const tail = new THREE.Mesh(lightGeo, taillightMat);
     tail.position.set(-2.14, 0.72, lz);
@@ -387,6 +400,23 @@ export function createStreetLamp(pool: GraphicsResourcePool, shadowsEnabled: boo
   );
   lens.position.set(1.5, 5.71, 0);
   group.add(lens);
+
+  // Halo suave no chão sob a luminária (acende progressivamente ao anoitecer)
+  const haloMat = pool.getBasicMaterial('lamp_glow_halo', {
+    color: 0xfef08a,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+  const halo = new THREE.Mesh(
+    pool.getGeometry('lamp_glow_halo_geo', () => new THREE.CircleGeometry(2.8, 18)),
+    haloMat
+  );
+  halo.rotation.x = -Math.PI / 2;
+  halo.position.set(1.5, 0.23, 0);
+  group.add(halo);
 
   return group;
 }

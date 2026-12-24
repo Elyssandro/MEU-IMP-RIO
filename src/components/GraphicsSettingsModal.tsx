@@ -55,6 +55,7 @@ export const GraphicsSettingsModal: React.FC<GraphicsSettingsModalProps> = ({
   const reducedMotion = useSettingsStore((s) => s.reducedMotion);
   const highContrast = useSettingsStore((s) => s.highContrast);
   const textScale = useSettingsStore((s) => s.textScale);
+  const weatherEffectsEnabled = useSettingsStore((s) => s.weatherEffectsEnabled);
   const activeSlotId = useSettingsStore((s) => s.activeSlotId);
   const capabilities = useSettingsStore((s) => s.capabilities);
   const activeRenderMode = useSettingsStore((s) => s.activeRenderMode);
@@ -65,6 +66,7 @@ export const GraphicsSettingsModal: React.FC<GraphicsSettingsModalProps> = ({
   const setReducedMotion = useSettingsStore((s) => s.setReducedMotion);
   const setHighContrast = useSettingsStore((s) => s.setHighContrast);
   const setTextScale = useSettingsStore((s) => s.setTextScale);
+  const setWeatherEffectsEnabled = useSettingsStore((s) => s.setWeatherEffectsEnabled);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -239,6 +241,26 @@ export const GraphicsSettingsModal: React.FC<GraphicsSettingsModalProps> = ({
                 type="checkbox"
                 checked={dynamicResolution}
                 onChange={(e) => setDynamicResolution(e.target.checked)}
+                className="w-4 h-4 accent-emerald-500 cursor-pointer"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-4 p-3 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer">
+              <div>
+                <div className="text-xs font-semibold text-slate-200">
+                  Efeitos Climáticos e Atmosfera
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  Exibe nuvens em movimento e chuva leve nos modos 3D e 2D. Desative para máxima leveza mantendo o ciclo de iluminação dia/noite.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={weatherEffectsEnabled}
+                onChange={(e) => {
+                  sound.playClick();
+                  setWeatherEffectsEnabled(e.target.checked);
+                }}
                 className="w-4 h-4 accent-emerald-500 cursor-pointer"
               />
             </label>
