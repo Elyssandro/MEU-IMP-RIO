@@ -24,9 +24,26 @@ import {
   Sparkles,
   AlertTriangle,
   Moon,
+  User,
+  ScanEye,
+  ArrowUp,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  CornerRightUp,
+  Sun,
+  CloudRain,
+  Wind,
+  Users,
 } from 'lucide-react';
 import { sound } from '../services/audio';
-import { CameraPreset, ResolvedRenderMode } from '../types/graphics';
+import {
+  CameraPreset,
+  EnvironmentSnapshot,
+  NearbyInteraction,
+  ResolvedRenderMode,
+  WorldInteractionAction,
+} from '../types/graphics';
 
 interface HUDProps {
   gameData: GameSaveData;
@@ -46,6 +63,12 @@ interface HUDProps {
   onZoomOut: () => void;
   onCenterCamera: () => void;
   onSetCameraPreset?: (preset: CameraPreset) => void;
+  activeCameraPreset: CameraPreset;
+  nearbyInteraction: NearbyInteraction | null;
+  environmentSnapshot?: EnvironmentSnapshot | null;
+  onWorldInteract?: (action: WorldInteractionAction, orderId?: string) => void;
+  onVirtualMove?: (forward: number, right: number, sprint?: boolean) => void;
+  onTriggerJump?: () => void;
   activeRenderMode: ResolvedRenderMode;
   soundEnabled: boolean;
   onToggleSound: () => void;
@@ -68,6 +91,12 @@ export const HUD: React.FC<HUDProps> = ({
   onZoomOut,
   onCenterCamera,
   onSetCameraPreset,
+  activeCameraPreset,
+  nearbyInteraction,
+  environmentSnapshot,
+  onWorldInteract,
+  onVirtualMove,
+  onTriggerJump,
   activeRenderMode,
   soundEnabled,
   onToggleSound,
@@ -75,6 +104,18 @@ export const HUD: React.FC<HUDProps> = ({
   const currentStage = PROPERTY_STAGES[gameData.currentStageId];
   const progressPercent = Math.round((gameData.completedActions.length / 8) * 100);
   const ordersDoneToday = gameData.ordersCompletedToday || 0;
+  const isCharacterMode =
+    activeRenderMode === '3d' &&
+    (activeCameraPreset === 'third_person' || activeCameraPreset === 'first_person');
+
+  const stopVirtualMove = () => onVirtualMove?.(0, 0, false);
+
+  const cameraButtonClass = (preset: CameraPreset) =>
+    `px-2.5 py-1.5 transition-colors text-left flex items-center gap-1.5 cursor-pointer ${
+      activeCameraPreset === preset
+        ? 'bg-emerald-600/25 text-white'
+        : 'text-slate-300 hover:text-white hover:bg-slate-800'
+    }`;
 
   return (
     <>
@@ -123,7 +164,10 @@ export const HUD: React.FC<HUDProps> = ({
             <span className="text-slate-700" aria-hidden="true">·</span>
 
             <div className="flex items-center gap-1 min-w-0">
-              <span className="font-bold text-emerald-300 truncate max-w-[130px] xl:max-w-[200px]" title={ENTERPRISES[gameData.chosenEnterpriseId]?.name}>
+              <span
+                className="font-bold text-emerald-300 truncate max-w-[130px] xl:max-w-[200px]"
+                title={ENTERPRISES[gameData.chosenEnterpriseId]?.name}
+              >
                 {ENTERPRISES[gameData.chosenEnterpriseId]?.name || 'Empresa'}
               </span>
             </div>
@@ -138,7 +182,10 @@ export const HUD: React.FC<HUDProps> = ({
             </div>
 
             {excellentStreak(gameData.history) > 0 && (
-              <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-400 px-2 font-bold text-slate-950" title="Entregas excelentes seguidas. Cada uma soma 5% na próxima excelente, até 25%.">
+              <span
+                className="shrink-0 whitespace-nowrap rounded-full bg-amber-400 px-2 font-bold text-slate-950"
+                title="Entregas excelentes seguidas. Cada uma soma 5% na próxima excelente, até 25%."
+              >
                 🔥 {excellentStreak(gameData.history)} em sequência
               </span>
             )}
@@ -208,7 +255,7 @@ export const HUD: React.FC<HUDProps> = ({
                 {canLevelUp && (
                   <span
                     title="Evolução de nível disponível!"
-                    className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-amber-400 ring-2 ring-slate-950 animate-pulse"
+                    className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-slate-950"
                   />
                 )}
               </button>
@@ -240,7 +287,7 @@ export const HUD: React.FC<HUDProps> = ({
               {claimableObjectivesCount > 0 && (
                 <span
                   title={`${claimableObjectivesCount} recompensa(s) de objetivo pronta(s) para resgate`}
-                  className="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold flex items-center justify-center ring-2 ring-slate-950 animate-bounce"
+                  className="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold flex items-center justify-center ring-2 ring-slate-950"
                 >
                   {claimableObjectivesCount}
                 </span>
@@ -275,50 +322,231 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
       </header>
 
-      {/* Pílula de Evento Diário & Pedidos Restantes */}
-      {(activeEvent || (ordersDoneToday > 0 && ordersDoneToday < dailyOrderLimit)) && (
-        <div className="absolute left-3 sm:left-6 top-24 lg:top-16 z-20 flex flex-col gap-2 max-w-md pointer-events-none">
-          {activeEvent && (
-            <div
-              className={`pointer-events-auto px-3.5 py-2 rounded-xl border shadow-xl backdrop-blur-xs text-xs flex items-start gap-2.5 ${
-                activeEvent.tone === 'warning'
-                  ? 'bg-amber-950/90 border-amber-500/50 text-amber-100'
-                  : 'bg-emerald-950/90 border-emerald-500/50 text-emerald-100'
-              }`}
-            >
-              {activeEvent.tone === 'warning' ? (
-                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-              ) : (
-                <Sparkles className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-              )}
-              <div>
-                <span className="font-bold block leading-tight">
-                  Evento do Dia: {activeEvent.title}
-                </span>
-                <span className="text-[11px] opacity-90">{activeEvent.effectSummary}</span>
-              </div>
-            </div>
-          )}
+      {/* Retícula estática limpa em 1ª Pessoa */}
+      {activeRenderMode === '3d' && activeCameraPreset === 'first_person' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center"
+        >
+          <div className="w-2 h-2 rounded-full border border-white/90 bg-emerald-400/80 shadow-sm" />
+        </div>
+      )}
 
-          {ordersDoneToday > 0 && ordersDoneToday < dailyOrderLimit && (
-            <div className="pointer-events-auto px-3 py-1.5 rounded-lg bg-sky-950/90 border border-sky-500/50 text-sky-100 text-[11px] font-semibold shadow-lg">
-              Expediente ativo: {ordersDoneToday}/{dailyOrderLimit} pedidos atendidos hoje (você pode aceitar mais ou encerrar o dia).
+      {/* Painel Compacto de Clima, Horário Real, Fila de Clientes & Eventos */}
+      <div className="absolute left-3 sm:left-6 top-24 lg:top-16 z-20 flex flex-col gap-2 max-w-md pointer-events-none">
+        {activeRenderMode === '3d' && environmentSnapshot && (
+          <div className="pointer-events-auto inline-flex items-center gap-2.5 self-start px-3 py-1.5 rounded-lg bg-slate-950/92 border border-slate-800 text-[11px] text-slate-200 shadow-lg">
+            <span className="inline-flex items-center gap-1.5 font-mono-numbers font-semibold text-slate-100">
+              {environmentSnapshot.weather === 'rain' ? (
+                <CloudRain className="w-3.5 h-3.5 text-sky-400" />
+              ) : environmentSnapshot.phase === 'night' ? (
+                <Moon className="w-3.5 h-3.5 text-indigo-300" />
+              ) : environmentSnapshot.weather === 'breeze' ? (
+                <Wind className="w-3.5 h-3.5 text-teal-300" />
+              ) : (
+                <Sun className="w-3.5 h-3.5 text-amber-300" />
+              )}
+              <span>{environmentSnapshot.formattedTime}</span>
+            </span>
+            <span className="text-slate-600" aria-hidden="true">·</span>
+            <span className="text-slate-300">{environmentSnapshot.weatherLabel}</span>
+            {environmentSnapshot.waitingCustomersCount > 0 && (
+              <>
+                <span className="text-slate-600" aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 font-bold text-emerald-400">
+                  <Users className="w-3.5 h-3.5" />
+                  <span>
+                    {environmentSnapshot.waitingCustomersCount}{' '}
+                    {environmentSnapshot.waitingCustomersCount === 1 ? 'cliente na fila' : 'clientes na fila'}
+                  </span>
+                </span>
+              </>
+            )}
+            {environmentSnapshot.hiredEmployeesCount > 0 && (
+              <>
+                <span className="text-slate-600" aria-hidden="true">·</span>
+                <span className="text-sky-300 font-semibold">
+                  {environmentSnapshot.hiredEmployeesCount}{' '}
+                  {environmentSnapshot.hiredEmployeesCount === 1 ? 'funcionário' : 'funcionários'}
+                </span>
+              </>
+            )}
+          </div>
+        )}
+
+        {activeEvent && (
+          <div
+            className={`pointer-events-auto px-3.5 py-2 rounded-xl border shadow-xl text-xs flex items-start gap-2.5 ${
+              activeEvent.tone === 'warning'
+                ? 'bg-amber-950/95 border-amber-500/50 text-amber-100'
+                : 'bg-emerald-950/95 border-emerald-500/50 text-emerald-100'
+            }`}
+          >
+            {activeEvent.tone === 'warning' ? (
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            ) : (
+              <Sparkles className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            )}
+            <div>
+              <span className="font-bold block leading-tight">
+                Evento do Dia: {activeEvent.title}
+              </span>
+              <span className="text-[11px] opacity-90">{activeEvent.effectSummary}</span>
             </div>
+          </div>
+        )}
+
+        {ordersDoneToday > 0 && ordersDoneToday < dailyOrderLimit && (
+          <div className="pointer-events-auto px-3 py-1.5 rounded-lg bg-sky-950/95 border border-sky-500/50 text-sky-100 text-[11px] font-semibold shadow-lg">
+            Expediente ativo: {ordersDoneToday}/{dailyOrderLimit} pedidos atendidos hoje (atenda o próximo cliente no balcão ou encerre o dia).
+          </div>
+        )}
+      </div>
+
+      {/* Prompt Contextual de Interação Direta no Mundo 3D (1ª e 3ª Pessoa) */}
+      {isCharacterMode && nearbyInteraction && (
+        <div className="absolute left-1/2 -translate-x-1/2 bottom-20 sm:bottom-16 z-20 flex items-center gap-2 max-w-[92vw]">
+          <button
+            onClick={() => {
+              sound.playClick();
+              onWorldInteract?.(nearbyInteraction.action, nearbyInteraction.orderId);
+            }}
+            className="flex items-center gap-3 px-4 py-2.5 rounded-xl bg-slate-950/95 hover:bg-slate-900 border border-emerald-500/70 shadow-2xl text-left transition-colors cursor-pointer"
+          >
+            <span className="px-2 py-1 rounded-md bg-emerald-500 text-slate-950 font-extrabold text-xs shrink-0">
+              E
+            </span>
+            <div className="min-w-0">
+              <span className="block text-xs font-bold text-white leading-tight truncate">
+                {nearbyInteraction.label}
+              </span>
+              <span className="block text-[11px] text-emerald-300 leading-tight mt-0.5 truncate max-w-[260px] sm:max-w-[340px]">
+                {nearbyInteraction.subtitle}
+              </span>
+            </div>
+          </button>
+
+          {nearbyInteraction.secondaryAction && (
+            <button
+              onClick={() => {
+                sound.playClick();
+                onWorldInteract?.(nearbyInteraction.secondaryAction!.action);
+              }}
+              className="hidden sm:flex items-center gap-2 px-3 py-2.5 rounded-xl bg-slate-900/95 hover:bg-slate-800 border border-slate-700 shadow-xl text-xs font-bold text-slate-200 transition-colors cursor-pointer shrink-0"
+            >
+              <span className="px-1.5 py-0.5 rounded bg-slate-700 text-slate-100 text-[10px]">Q</span>
+              <span>{nearbyInteraction.secondaryAction.label}</span>
+            </button>
           )}
         </div>
       )}
 
-      {/* Controles Flutuantes da Câmera & Sistema 3D */}
+      {/* Controles Direcionais Touch / Em Tela no Modo Personagem */}
+      {isCharacterMode && onVirtualMove && (
+        <div
+          aria-label="Controles de movimento do personagem"
+          className="absolute left-4 bottom-16 sm:bottom-14 z-20 flex items-end gap-2 select-none touch-none"
+        >
+          <div className="grid grid-cols-3 gap-1 bg-slate-950/90 border border-slate-800 p-1.5 rounded-xl shadow-lg">
+            <div />
+            <button
+              type="button"
+              aria-label="Andar para frente"
+              onPointerDown={() => onVirtualMove(1, 0, false)}
+              onPointerUp={stopVirtualMove}
+              onPointerLeave={stopVirtualMove}
+              onPointerCancel={stopVirtualMove}
+              className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-emerald-600 text-white cursor-pointer"
+            >
+              <ArrowUp className="w-4 h-4" />
+            </button>
+            <div />
+            <button
+              type="button"
+              aria-label="Andar para esquerda"
+              onPointerDown={() => onVirtualMove(0, -1, false)}
+              onPointerUp={stopVirtualMove}
+              onPointerLeave={stopVirtualMove}
+              onPointerCancel={stopVirtualMove}
+              className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-emerald-600 text-white cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Andar para trás"
+              onPointerDown={() => onVirtualMove(-1, 0, false)}
+              onPointerUp={stopVirtualMove}
+              onPointerLeave={stopVirtualMove}
+              onPointerCancel={stopVirtualMove}
+              className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-emerald-600 text-white cursor-pointer"
+            >
+              <ArrowDown className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Andar para direita"
+              onPointerDown={() => onVirtualMove(0, 1, false)}
+              onPointerUp={stopVirtualMove}
+              onPointerLeave={stopVirtualMove}
+              onPointerCancel={stopVirtualMove}
+              className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-emerald-600 text-white cursor-pointer"
+            >
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          {onTriggerJump && (
+            <button
+              type="button"
+              aria-label="Pular"
+              onClick={() => onTriggerJump()}
+              className="h-10 px-3 flex items-center gap-1 rounded-xl bg-slate-950/90 hover:bg-slate-800 active:bg-emerald-600 border border-slate-800 text-[11px] font-bold text-slate-200 shadow-lg cursor-pointer"
+            >
+              <CornerRightUp className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Pular</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Controles Flutuantes da Câmera & Perspectivas 1ª/3ª Pessoa */}
       <aside className="absolute right-4 bottom-6 z-20 flex flex-col gap-2">
         {onSetCameraPreset && (
           <div className="flex flex-col bg-slate-900/95 border border-slate-800 rounded-lg shadow-lg overflow-hidden text-[10px] font-bold">
+            {activeRenderMode === '3d' && (
+              <>
+                <button
+                  onClick={() => {
+                    sound.playClick();
+                    onSetCameraPreset('third_person');
+                  }}
+                  title="Personagem em 3ª Pessoa (4 ou V)"
+                  className={cameraButtonClass('third_person')}
+                >
+                  <User className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>3ª Pessoa</span>
+                </button>
+                <button
+                  onClick={() => {
+                    sound.playClick();
+                    onSetCameraPreset('first_person');
+                  }}
+                  title="Personagem em 1ª Pessoa (5 ou V)"
+                  className={`${cameraButtonClass('first_person')} border-t border-slate-800`}
+                >
+                  <ScanEye className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>1ª Pessoa</span>
+                </button>
+              </>
+            )}
             <button
               onClick={() => {
                 sound.playClick();
                 onSetCameraPreset('isometric');
               }}
               title="Câmera 3D Isométrica (1)"
-              className="px-2.5 py-1.5 text-slate-300 hover:text-white hover:bg-slate-800 transition-colors text-left flex items-center gap-1.5 cursor-pointer"
+              className={`${cameraButtonClass('isometric')} ${activeRenderMode === '3d' ? 'border-t border-slate-800' : ''}`}
             >
               <Compass className="w-3.5 h-3.5 text-sky-400" />
               <span>3D Isométrica</span>
@@ -329,7 +557,7 @@ export const HUD: React.FC<HUDProps> = ({
                 onSetCameraPreset('front');
               }}
               title="Vista Frontal da Fachada (2)"
-              className="px-2.5 py-1.5 text-slate-300 hover:text-white hover:bg-slate-800 transition-colors border-t border-slate-800 text-left flex items-center gap-1.5 cursor-pointer"
+              className={`${cameraButtonClass('front')} border-t border-slate-800`}
             >
               <Eye className="w-3.5 h-3.5 text-emerald-400" />
               <span>Vista Fachada</span>
@@ -340,7 +568,7 @@ export const HUD: React.FC<HUDProps> = ({
                 onSetCameraPreset('top');
               }}
               title="Vista Aérea Top-Down (3)"
-              className="px-2.5 py-1.5 text-slate-300 hover:text-white hover:bg-slate-800 transition-colors border-t border-slate-800 text-left flex items-center gap-1.5 cursor-pointer"
+              className={`${cameraButtonClass('top')} border-t border-slate-800`}
             >
               <Crosshair className="w-3.5 h-3.5 text-amber-400" />
               <span>Vista Aérea</span>
@@ -376,7 +604,7 @@ export const HUD: React.FC<HUDProps> = ({
               sound.playClick();
               onCenterCamera();
             }}
-            title="Centralizar no Meu Imóvel (C)"
+            title={isCharacterMode ? 'Reposicionar Personagem na Entrada (C)' : 'Centralizar no Meu Imóvel (C)'}
             className="p-2.5 text-sky-400 hover:text-sky-300 hover:bg-slate-800 transition-colors border-t border-slate-800 cursor-pointer"
           >
             <Crosshair className="w-4 h-4" />
@@ -425,17 +653,37 @@ export const HUD: React.FC<HUDProps> = ({
       {/* Dica de Navegação no rodapé */}
       <div className="absolute left-6 bottom-4 z-20 pointer-events-none hidden sm:flex items-center gap-2 text-[11px] text-slate-400 bg-slate-950/90 px-3 py-1.5 rounded-md border border-slate-800">
         {activeRenderMode === '3d' ? (
-          <>
-            <span>Modo 3D</span>
-            <span aria-hidden="true">·</span>
-            <span>Girar: Botão esquerdo</span>
-            <span aria-hidden="true">·</span>
-            <span>Mover: Botão direito ou WASD</span>
-            <span aria-hidden="true">·</span>
-            <span>Zoom: Scroll</span>
-            <span aria-hidden="true">·</span>
-            <span>Clique no imóvel para planejar</span>
-          </>
+          isCharacterMode ? (
+            <>
+              <span className="text-emerald-400 font-semibold">
+                {activeCameraPreset === 'first_person' ? '1ª Pessoa' : '3ª Pessoa'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>Andar: WASD</span>
+              <span aria-hidden="true">·</span>
+              <span>Correr: Shift</span>
+              <span aria-hidden="true">·</span>
+              <span>Pular: Espaço</span>
+              <span aria-hidden="true">·</span>
+              <span>Olhar: Arraste</span>
+              <span aria-hidden="true">·</span>
+              <span>Alternar Câmera: V</span>
+              <span aria-hidden="true">·</span>
+              <span>Interagir: E</span>
+            </>
+          ) : (
+            <>
+              <span>Modo 3D</span>
+              <span aria-hidden="true">·</span>
+              <span>Girar: Botão esquerdo</span>
+              <span aria-hidden="true">·</span>
+              <span>Mover: Botão direito ou WASD</span>
+              <span aria-hidden="true">·</span>
+              <span>Personagem (3ª/1ª): V</span>
+              <span aria-hidden="true">·</span>
+              <span>Clique no imóvel para planejar</span>
+            </>
+          )
         ) : (
           <>
             <span>Modo 2D Compatível</span>

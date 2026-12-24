@@ -16,6 +16,7 @@ import {
   CustomerOrder,
   EnterpriseId,
   DailyEvent,
+  EntrepreneurSkill,
 } from '../types/game';
 
 export const INITIAL_MONEY = 500;
@@ -1738,3 +1739,35 @@ export function generateDailyOrders(
   return results;
 }
 
+export const ENTREPRENEUR_SKILLS: EntrepreneurSkill[] = [
+  {
+    id: 'skill_adm_controle_caixa',
+    category: 'Administração',
+    name: 'Controle de Caixa Enxuto',
+    description: 'Reduz pequenos desperdícios operacionais e melhora a previsibilidade diária.',
+    cost: 180,
+    prerequisites: [],
+    icon: 'Calculator',
+    effectText: '-10% nos custos fixos operacionais diários.',
+  },
+  {
+    id: 'skill_vnd_negociacao',
+    category: 'Vendas',
+    name: 'Negociação Consultiva',
+    description: 'Melhora a apresentação de propostas e aumenta o valor percebido dos serviços.',
+    cost: 220,
+    prerequisites: [],
+    icon: 'Handshake',
+    effectText: '+8% de receita bruta em pedidos concluídos.',
+  },
+  {
+    id: 'skill_mkt_presenca_local',
+    category: 'Marketing',
+    name: 'Presença de Bairro',
+    description: 'Fortalece o boca a boca local e atrai clientes recorrentes.',
+    cost: 240,
+    prerequisites: [],
+    icon: 'Megaphone',
+    effectText: '+15% no ganho de reputação em entregas bem-sucedidas.',
+  },
+];

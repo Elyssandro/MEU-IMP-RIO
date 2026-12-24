@@ -6,14 +6,16 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { RestorationActionId, PropertyStageId, EnterpriseId } from '../types/game';
+import { CustomerOrder, RestorationActionId, PropertyStageId, EnterpriseId } from '../types/game';
 import {
   CameraPreset,
   ConcreteGraphicsQuality,
   GraphicsCapabilities,
   ISceneRenderer,
+  NearbyInteraction,
   RendererSyncState,
   SceneRendererCallbacks,
+  WeatherType,
 } from '../types/graphics';
 import {
   computeScaledPixelRatio,
@@ -23,17 +25,56 @@ import {
   WebGLInitError,
 } from './graphics/compatibility';
 import { GraphicsResourcePool } from './graphics/materialPool';
+import {
+  createAsphaltTexture,
+  createFloorTexture,
+  createSidewalkTexture,
+  createWallTexture,
+  createWoodTexture,
+} from './graphics/proceduralTextures';
+import {
+  buildWorldColliders,
+  ColliderAABB,
+  findNearestInteraction,
+  getGroundElevationAt,
+  isPositionInsideProperty,
+  PROPERTY_BOUNDS,
+  resolvePlayerMovement,
+  WORLD_STATIONS,
+} from './graphics/characterPhysics';
+import { PlayerCharacterRig } from './graphics/playerCharacter';
+import {
+  buildDetailedSegmentEquipment,
+  buildInteriorStationsFurniture,
+  createBusStop,
+  createDetailedCar,
+  createDetailedNeighborBuilding,
+  createDetailedPedestrian,
+  createDetailedTree,
+  createStreetBench,
+  createStreetLamp,
+  createTrashBin,
+} from './graphics/worldModels';
+import {
+  evaluateEnvironmentLighting,
+  formatSimTime,
+  getWeatherForDay,
+  getWeatherLabel,
+  LightingSample,
+} from './graphics/environmentCycle';
+import { ShopActorsManager } from './graphics/shopActors';
 
 interface CarEntity {
   group: THREE.Group;
-  wheels: THREE.Mesh[];
+  wheels: THREE.Object3D[];
   lane: 'east' | 'west';
   speed: number;
 }
 
 interface PedestrianEntity {
   group: THREE.Group;
-  legs: THREE.Mesh[];
+  legs: THREE.Object3D[];
+  arms: THREE.Object3D[];
   path: 'sidewalk_front' | 'sidewalk_cross';
   direction: number;
   speed: number;
@@ -46,6 +87,13 @@ interface CelebrationParticle {
   vz: number;
   life: number;
   maxLife: number;
+}
+
+interface StationMarker {
+  id: string;
+  ring: THREE.Mesh;
+  beacon: THREE.Mesh;
+  baseY: number;
 }
 
 const ENTERPRISE_THEME: Record<EnterpriseId, { hex: number; css: string; awningCss: string }> = {
@@ -61,12 +109,8 @@ const ENTERPRISE_THEME: Record<EnterpriseId, { hex: number; css: string; awningC
   publicidade: { hex: 0x10b981, css: '#10b981', awningCss: '#047857' },
 };
 
-const DAY_MOODS = [
-  { bg: 0x132238, fog: 0x132238, sunColor: 0xfff3d6, sunIntensity: 1.5, hemiSky: 0x93c5fd, hemiIntensity: 0.9, sunPos: [26, 36, 22] as const },
-  { bg: 0x182b47, fog: 0x182b47, sunColor: 0xffffff, sunIntensity: 1.65, hemiSky: 0xbae6fd, hemiIntensity: 1.0, sunPos: [15, 44, 18] as const },
-  { bg: 0x221b33, fog: 0x221b33, sunColor: 0xfdba74, sunIntensity: 1.4, hemiSky: 0xfecdd3, hemiIntensity: 0.8, sunPos: [-24, 24, 24] as const },
-  { bg: 0x0f172a, fog: 0x0f172a, sunColor: 0xc7d2fe, sunIntensity: 1.1, hemiSky: 0x60a5fa, hemiIntensity: 0.65, sunPos: [22, 30, 18] as const },
-];
+const RAIN_DROP_COUNT = 160;
+const SIM_HOURS_PER_SECOND = 0.16;
 
 export interface CityRenderer3DOptions {
   quality?: ConcreteGraphicsQuality;
@@ -79,10 +123,27 @@ export interface CityRenderer3DOptions {
 const _vecRight = new THREE.Vector3();
 const _vecForward = new THREE.Vector3();
 const _vecDir = new THREE.Vector3();
+const _camGoal = new THREE.Vector3();
+const _lookGoal = new THREE.Vector3();
 const _instMatrix = new THREE.Matrix4();
 const _instPos = new THREE.Vector3();
 const _instQuat = new THREE.Quaternion();
 const _instScale = new THREE.Vector3(1, 1, 1);
+const _upAxis = new THREE.Vector3(0, 1, 0);
+
+const PLAYER_RADIUS = 0.42;
+const WALK_SPEED = 4.1;
+const SPRINT_SPEED = 7.0;
+const JUMP_VELOCITY = 6.2;
+const GRAVITY = 18.5;
+const FIRST_PERSON_EYE_HEIGHT = 1.62;
+
+function normalizeAngleDelta(from: number, to: number): number {
+  let diff = (to - from) % (Math.PI * 2);
+  if (diff > Math.PI) diff -= Math.PI * 2;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
 
 export class CityRenderer3D implements ISceneRenderer {
   public readonly mode = '3d' as const;
@@ -118,6 +179,10 @@ export class CityRenderer3D implements ISceneRenderer {
   public businessLevel: 1 | 2 | 3 | 4 | 5 = 1;
   public purchasedUpgrades: string[] = [];
   public reputation: number = 50;
+  private activeOrders: CustomerOrder[] = [];
+  private ordersCompletedToday = 0;
+  private dailyOrderLimit = 1;
+  private reducedMotion = false;
   private lastPropertySignature = '';
   private lastMilestoneScore = -1;
 
@@ -129,20 +194,64 @@ export class CityRenderer3D implements ISceneRenderer {
   private propertyGroup: THREE.Group;
   private specializedPropsGroup: THREE.Group;
   private debrisGroup: THREE.Group;
+  private stationMarkersGroup: THREE.Group;
   private particlesGroup: THREE.Group;
   private carsGroup: THREE.Group;
   private pedestriansGroup: THREE.Group;
   private lightsGroup: THREE.Group;
+  private skyWeatherGroup: THREE.Group;
   private hemiLight: THREE.HemisphereLight | null = null;
   private sunLight: THREE.DirectionalLight | null = null;
+  private streetLampLight: THREE.PointLight | null = null;
   private sparkLight: THREE.PointLight | null = null;
   private interiorLight: THREE.PointLight | null = null;
   private hoverOutlineMesh: THREE.LineSegments | null = null;
+
+  // Ciclo Dia/Noite & Clima Leve em Tempo Real
+  private timeOfDay = 9.0; // Começa às 09:00
+  private weather: WeatherType = 'clear';
+  private lightingSample: LightingSample = evaluateEnvironmentLighting(9.0, 'clear');
+  private cloudGroups: THREE.Group[] = [];
+  private cloudMat: THREE.MeshStandardMaterial | null = null;
+  private rainLines: THREE.LineSegments | null = null;
+  private rainPositions: Float32Array | null = null;
+  private lastEnvEmitAt = 0;
+  private lastEnvKey = '';
+
+  // Clientes na fila & Funcionários contratados 3D
+  private shopActors: ShopActorsManager;
 
   // Entidades dinâmicas
   private cars: CarEntity[] = [];
   private pedestrians: PedestrianEntity[] = [];
   private particles: CelebrationParticle[] = [];
+  private stationMarkers: StationMarker[] = [];
+
+  // Personagem jogável + Controlador 1ª/3ª Pessoa
+  private playerRig: PlayerCharacterRig;
+  private playerPos = new THREE.Vector3(0, 0.2, 7.2);
+  private playerVelY = 0;
+  private playerIsGrounded = true;
+  private playerFacingYaw = Math.PI; // Olhando para -Z (fachada da empresa)
+  private activeCameraPreset: CameraPreset = 'isometric';
+  private lookYaw = Math.PI; // Direção da câmera em 1ª/3ª pessoa (PI = olhando para -Z)
+  private lookPitch = 0.24; // Inclinação vertical (positivo = olhando de cima para baixo na 3ª pessoa)
+  private thirdPersonDistance = 5.6;
+  private headBobPhase = 0;
+  private colliders: ColliderAABB[] = [];
+  private currentNearbyInteraction: NearbyInteraction | null = null;
+
+  // Input de teclado e virtual pad para personagem
+  private heldKeys = new Set<string>();
+  private virtualMoveForward = 0;
+  private virtualMoveRight = 0;
+  private virtualSprint = false;
+  private inputBlocked = false;
+
+  // Arraste de câmera para 1ª / 3ª pessoa
+  private lookPointerId: number | null = null;
+  private lookLastX = 0;
+  private lookLastY = 0;
 
   // Raycasting & Hover (com throttle)
   private raycaster: THREE.Raycaster;
@@ -151,7 +260,7 @@ export class CityRenderer3D implements ISceneRenderer {
   private isHoveredOnProperty = false;
   private lastHoverCheckAt = 0;
 
-  // Câmera e transições suaves
+  // Câmera e transições suaves (modos overview)
   private cameraTarget = new THREE.Vector3(0, 2, 0);
   private desiredCameraPos = new THREE.Vector3(22, 18, 24);
   private isTransitioningCamera = false;
@@ -179,17 +288,17 @@ export class CityRenderer3D implements ISceneRenderer {
 
     // 1. Cena
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0f172a);
-    this.scene.fog = new THREE.FogExp2(0x0f172a, 0.0115);
+    this.scene.background = new THREE.Color(0x152741);
+    this.scene.fog = new THREE.FogExp2(0x152741, 0.0095);
 
-    // 2. Câmera
+    // 2. Câmera (near = 0.15 para primeira pessoa limpa sem clipping)
     const width = Math.max(1, canvas.clientWidth || window.innerWidth || 800);
     const height = Math.max(1, canvas.clientHeight || window.innerHeight || 600);
-    this.camera = new THREE.PerspectiveCamera(45, width / height, 0.5, 280);
+    this.camera = new THREE.PerspectiveCamera(48, width / height, 0.15, 280);
     this.camera.position.set(22, 18, 24);
     this.camera.lookAt(0, 2, 0);
 
-    // 3. Inicialização resiliente do WebGLRenderer (com tentativa segura em modo conservador)
+    // 3. Inicialização resiliente do WebGLRenderer
     this.renderer = this.createResilientRenderer(profile.antialias);
     this.renderer.setSize(width, height, false);
     this.renderer.setPixelRatio(
@@ -197,14 +306,14 @@ export class CityRenderer3D implements ISceneRenderer {
     );
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.14;
     this.renderer.shadowMap.enabled = profile.shadowsEnabled;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     // 4. Studio Environment Reflection (RoomEnvironment)
     this.setupEnvironmentMap();
 
-    // 5. OrbitControls (Mouse + Toque Android/iOS)
+    // 5. OrbitControls (Mouse + Toque Android/iOS para modos overview)
     this.controls = new OrbitControls(this.camera, this.canvas);
     this.controls.enableDamping = profile.dampingEnabled;
     this.controls.dampingFactor = 0.08;
@@ -227,29 +336,45 @@ export class CityRenderer3D implements ISceneRenderer {
     this.propertyGroup = new THREE.Group();
     this.specializedPropsGroup = new THREE.Group();
     this.debrisGroup = new THREE.Group();
+    this.stationMarkersGroup = new THREE.Group();
     this.particlesGroup = new THREE.Group();
     this.carsGroup = new THREE.Group();
     this.pedestriansGroup = new THREE.Group();
     this.lightsGroup = new THREE.Group();
+    this.skyWeatherGroup = new THREE.Group();
 
     this.scene.add(this.cityGroup);
     this.scene.add(this.propertyGroup);
     this.propertyGroup.add(this.specializedPropsGroup);
     this.propertyGroup.add(this.debrisGroup);
+    this.scene.add(this.stationMarkersGroup);
     this.scene.add(this.particlesGroup);
     this.scene.add(this.carsGroup);
     this.scene.add(this.pedestriansGroup);
     this.scene.add(this.lightsGroup);
+    this.scene.add(this.skyWeatherGroup);
 
-    // 8. Construção inicial do mundo
+    // 8. Personagem Jogável 3D + Atores da Loja (Clientes e Funcionários)
+    this.playerRig = new PlayerCharacterRig(profile.shadowsEnabled, ENTERPRISE_THEME.grafica.hex);
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.y = this.playerFacingYaw;
+    this.scene.add(this.playerRig.root);
+
+    this.shopActors = new ShopActorsManager(this.pool);
+    this.scene.add(this.shopActors.root);
+
+    // 9. Construção inicial do mundo
+    this.colliders = buildWorldColliders(false);
     this.setupLighting(profile);
-    this.applyDayMood(this.day);
-    this.buildCityEnvironment(profile.shadowsEnabled);
+    this.buildSkyAndWeather();
+    this.applyEnvironmentVisuals(0);
+    this.buildCityEnvironment(profile.shadowsEnabled, profile.maxAnisotropy);
+    this.buildStationMarkers();
     this.buildProperty();
     this.initCars(profile.shadowsEnabled);
-    this.initPedestrians();
+    this.initPedestrians(profile.shadowsEnabled);
 
-    // Pré-compilar shaders em GPU dedicada para evitar travadinha no primeiro frame
+    // Pré-compilar shaders em GPU dedicada
     if (!this.capabilities.isSoftwareGl) {
       try {
         this.renderer.compile(this.scene, this.camera);
@@ -258,10 +383,21 @@ export class CityRenderer3D implements ISceneRenderer {
       }
     }
 
-    // 9. Listeners de ponteiro e recuperação de contexto WebGL
-    this.canvas.addEventListener('pointermove', this.handlePointerMove, { passive: true });
+    // 10. Listeners de ponteiro, teclado e contexto WebGL
+    this.canvas.addEventListener('pointerdown', this.handleCharacterLookDown);
+    this.canvas.addEventListener('pointermove', this.handlePointerMove);
+    this.canvas.addEventListener('pointerup', this.handleCharacterLookUp);
+    this.canvas.addEventListener('pointercancel', this.handleCharacterLookUp);
+    this.canvas.addEventListener('wheel', this.handleCharacterWheel, { passive: false });
     this.canvas.addEventListener('webglcontextlost', this.handleContextLost, false);
     this.canvas.addEventListener('webglcontextrestored', this.handleContextRestored, false);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleWindowBlur);
+  }
+
+  private isCharacterMode(): boolean {
+    return this.activeCameraPreset === 'third_person' || this.activeCameraPreset === 'first_person';
   }
 
   private createResilientRenderer(antialias: boolean): THREE.WebGLRenderer {
@@ -313,6 +449,103 @@ export class CityRenderer3D implements ISceneRenderer {
     this.isTransitioningCamera = false;
   };
 
+  private handleWindowBlur = () => {
+    this.heldKeys.clear();
+    this.virtualMoveForward = 0;
+    this.virtualMoveRight = 0;
+    this.virtualSprint = false;
+    this.lookPointerId = null;
+  };
+
+  private handleKeyDown = (e: KeyboardEvent) => {
+    if (this.isDisposed || this.inputBlocked) return;
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+      return;
+    }
+
+    const code = e.code;
+    this.heldKeys.add(code);
+
+    if (this.isCharacterMode()) {
+      if (code === 'Space') {
+        e.preventDefault();
+        this.triggerJump();
+      } else if (code === 'KeyE') {
+        e.preventDefault();
+        this.triggerInteract();
+      } else if (code === 'KeyQ' && this.currentNearbyInteraction?.secondaryAction) {
+        e.preventDefault();
+        this.callbacks.onWorldInteract?.(this.currentNearbyInteraction.secondaryAction.action);
+      }
+    }
+  };
+
+  private handleKeyUp = (e: KeyboardEvent) => {
+    this.heldKeys.delete(e.code);
+  };
+
+  private handleCharacterLookDown = (e: PointerEvent) => {
+    if (!this.isCharacterMode() || this.isDisposed || this.isContextLost) return;
+    if (this.lookPointerId === null) {
+      this.lookPointerId = e.pointerId;
+      this.lookLastX = e.clientX;
+      this.lookLastY = e.clientY;
+    }
+  };
+
+  private handleCharacterLookUp = (e: PointerEvent) => {
+    if (e.pointerId === this.lookPointerId) {
+      this.lookPointerId = null;
+    }
+  };
+
+  private handleCharacterWheel = (e: WheelEvent) => {
+    if (this.activeCameraPreset !== 'third_person') return;
+    e.preventDefault();
+    this.thirdPersonDistance = THREE.MathUtils.clamp(
+      this.thirdPersonDistance + (e.deltaY > 0 ? 0.65 : -0.65),
+      3.1,
+      11.5
+    );
+  };
+
+  public setInputBlocked(blocked: boolean): void {
+    this.inputBlocked = blocked;
+    if (blocked) {
+      this.heldKeys.clear();
+      this.virtualMoveForward = 0;
+      this.virtualMoveRight = 0;
+      this.virtualSprint = false;
+      this.lookPointerId = null;
+    }
+  }
+
+  public setVirtualMoveInput(forward: number, right: number, sprint = false): void {
+    this.virtualMoveForward = THREE.MathUtils.clamp(forward, -1, 1);
+    this.virtualMoveRight = THREE.MathUtils.clamp(right, -1, 1);
+    this.virtualSprint = sprint;
+  }
+
+  public triggerJump(): void {
+    if (!this.isCharacterMode() || !this.playerIsGrounded) return;
+    this.playerVelY = JUMP_VELOCITY;
+    this.playerIsGrounded = false;
+  }
+
+  public triggerInteract(): void {
+    if (this.currentNearbyInteraction) {
+      this.callbacks.onWorldInteract?.(
+        this.currentNearbyInteraction.action,
+        this.currentNearbyInteraction.orderId
+      );
+    }
+  }
+
+  public getCameraPreset(): CameraPreset {
+    return this.activeCameraPreset;
+  }
+
   private handleContextLost = (event: Event) => {
     event.preventDefault();
     this.isContextLost = true;
@@ -338,19 +571,180 @@ export class CityRenderer3D implements ISceneRenderer {
     }
   };
 
-  // --- Atmosfera Dinâmica por Dia ---
-  private applyDayMood(day: number) {
-    const mood = DAY_MOODS[(Math.max(1, day) - 1) % DAY_MOODS.length];
-    this.scene.background = new THREE.Color(mood.bg);
-    this.scene.fog = new THREE.FogExp2(mood.fog, 0.0105);
+  // --- Céu Dinâmico, Nuvens Estilizadas e Chuva Leve ---
+  private buildSkyAndWeather() {
+    this.cloudMat = this.pool.getStandardMaterial('sky_cloud_mat', {
+      color: 0xf8fafc,
+      roughness: 0.95,
+      metalness: 0.0,
+      transparent: true,
+      opacity: 0.86,
+    });
+    const puffGeo = this.pool.getGeometry('cloud_puff_geo', () => new THREE.DodecahedronGeometry(2.6, 1));
+
+    const cloudConfigs: Array<[number, number, number, number]> = [
+      [-42, 27, -18, 1.15],
+      [-12, 30, -28, 1.35],
+      [22, 28, -22, 1.1],
+      [48, 29, 10, 1.25],
+      [-28, 31, 24, 1.0],
+      [14, 27, 30, 1.2],
+    ];
+    for (const [cx, cy, cz, scale] of cloudConfigs) {
+      const cloud = new THREE.Group();
+      const offsets: Array<[number, number, number, number]> = [
+        [0, 0, 0, 1.0],
+        [-2.2, -0.35, 0.3, 0.78],
+        [2.3, -0.25, -0.2, 0.82],
+        [0.4, 0.5, -0.5, 0.72],
+      ];
+      for (const [ox, oy, oz, s] of offsets) {
+        const puff = new THREE.Mesh(puffGeo, this.cloudMat);
+        puff.position.set(ox, oy, oz);
+        puff.scale.set(s * 1.2, s * 0.72, s);
+        cloud.add(puff);
+      }
+      cloud.position.set(cx, cy, cz);
+      cloud.scale.setScalar(scale);
+      this.skyWeatherGroup.add(cloud);
+      this.cloudGroups.push(cloud);
+    }
+
+    // Chuva estilizada em 1 único draw call (LineSegments)
+    const positions = new Float32Array(RAIN_DROP_COUNT * 2 * 3);
+    for (let i = 0; i < RAIN_DROP_COUNT; i++) {
+      const rx = (Math.random() - 0.5) * 46;
+      const ry = Math.random() * 22;
+      const rz = (Math.random() - 0.5) * 42 + 6;
+      const idx = i * 6;
+      positions[idx] = rx;
+      positions[idx + 1] = ry;
+      positions[idx + 2] = rz;
+      positions[idx + 3] = rx - 0.14;
+      positions[idx + 4] = ry - 0.85;
+      positions[idx + 5] = rz;
+    }
+    this.rainPositions = positions;
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const rainMat = new THREE.LineBasicMaterial({
+      color: 0xbae6fd,
+      transparent: true,
+      opacity: 0.42,
+    });
+    this.rainLines = new THREE.LineSegments(rainGeo, rainMat);
+    this.rainLines.visible = false;
+    this.skyWeatherGroup.add(this.rainLines);
+  }
+
+  private applyEnvironmentVisuals(delta: number) {
+    if (!this.reducedMotion && delta > 0) {
+      this.timeOfDay = (this.timeOfDay + delta * SIM_HOURS_PER_SECOND) % 24;
+    }
+
+    const sample = evaluateEnvironmentLighting(this.timeOfDay, this.weather, this.lightingSample);
+
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.copy(sample.skyColor);
+    } else {
+      this.scene.background = sample.skyColor.clone();
+    }
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(sample.fogColor);
+      this.scene.fog.density = sample.fogDensity;
+    }
+
     if (this.sunLight) {
-      this.sunLight.color.setHex(mood.sunColor);
-      this.sunLight.intensity = mood.sunIntensity;
-      this.sunLight.position.set(mood.sunPos[0], mood.sunPos[1], mood.sunPos[2]);
+      this.sunLight.color.copy(sample.sunColor);
+      this.sunLight.intensity = sample.sunIntensity;
+      this.sunLight.position.copy(sample.sunPosition);
     }
     if (this.hemiLight) {
-      this.hemiLight.color.setHex(mood.hemiSky);
-      this.hemiLight.intensity = mood.hemiIntensity;
+      this.hemiLight.color.copy(sample.hemiSkyColor);
+      this.hemiLight.groundColor.copy(sample.hemiGroundColor);
+      this.hemiLight.intensity = sample.hemiIntensity;
+    }
+    if (this.streetLampLight) {
+      // Postes acendem suavemente ao entardecer e à noite
+      this.streetLampLight.intensity = 0.45 + sample.nightFactor * 2.1;
+    }
+    if (this.interiorLight) {
+      const hasElectricity = this.completedActions.includes('consertar_eletricidade');
+      const baseInt = hasElectricity ? 2.4 + (this.businessLevel - 1) * 0.35 : 0.75;
+      this.interiorLight.intensity = baseInt + sample.nightFactor * (hasElectricity ? 1.15 : 0.25);
+    }
+    if (this.cloudMat) {
+      this.cloudMat.color.copy(sample.cloudTint);
+      this.cloudMat.opacity = this.weather === 'rain' ? 0.92 : this.weather === 'breeze' ? 0.85 : 0.68;
+    }
+
+    // Deriva suave das nuvens
+    const windSpeed = this.reducedMotion
+      ? 0
+      : this.weather === 'rain'
+      ? 2.2
+      : this.weather === 'breeze'
+      ? 1.8
+      : 0.75;
+    if (windSpeed > 0 && delta > 0) {
+      for (const cloud of this.cloudGroups) {
+        cloud.position.x += windSpeed * delta;
+        if (cloud.position.x > 65) {
+          cloud.position.x = -65;
+        }
+      }
+    }
+
+    // Chuva estilizada leve (respeita reducedMotion, qualidade baixa e software WebGL)
+    const showRain =
+      this.weather === 'rain' &&
+      !this.reducedMotion &&
+      this.quality !== 'low' &&
+      !this.capabilities.isSoftwareGl;
+
+    if (this.rainLines && this.rainPositions) {
+      this.rainLines.visible = showRain;
+      if (showRain && delta > 0) {
+        const fall = 19 * delta;
+        const drift = -2.4 * delta;
+        const pos = this.rainPositions;
+        for (let i = 0; i < RAIN_DROP_COUNT; i++) {
+          const idx = i * 6;
+          pos[idx] += drift;
+          pos[idx + 1] -= fall;
+          if (pos[idx + 1] < 0.2) {
+            pos[idx] = (Math.random() - 0.5) * 46;
+            pos[idx + 1] = 20 + Math.random() * 4;
+            pos[idx + 2] = (Math.random() - 0.5) * 42 + 6;
+          }
+          pos[idx + 3] = pos[idx] - 0.14;
+          pos[idx + 4] = pos[idx + 1] - 0.85;
+          pos[idx + 5] = pos[idx + 2];
+        }
+        const attr = this.rainLines.geometry.attributes.position as THREE.BufferAttribute;
+        attr.needsUpdate = true;
+      }
+    }
+
+    // Emitir snapshot para o HUD com baixa frequência (~2x por segundo ou em mudanças relevantes)
+    const now = performance.now();
+    const formattedTime = formatSimTime(this.timeOfDay);
+    const waitingCount = this.shopActors.getWaitingCount();
+    const hiredCount = this.shopActors.getHiredEmployeesCount();
+    const envKey = `${formattedTime}-${sample.phase}-${this.weather}-${waitingCount}-${hiredCount}`;
+    if (envKey !== this.lastEnvKey && now - this.lastEnvEmitAt > 250) {
+      this.lastEnvKey = envKey;
+      this.lastEnvEmitAt = now;
+      this.callbacks.onEnvironmentChange?.({
+        timeOfDay: this.timeOfDay,
+        formattedTime,
+        phase: sample.phase,
+        phaseLabel: sample.phaseLabel,
+        weather: this.weather,
+        weatherLabel: getWeatherLabel(this.weather),
+        waitingCustomersCount: waitingCount,
+        hiredEmployeesCount: hiredCount,
+      });
     }
   }
 
@@ -390,10 +784,33 @@ export class CityRenderer3D implements ISceneRenderer {
     this.businessLevel = state.businessLevel ?? 1;
     this.purchasedUpgrades = state.purchasedUpgrades ?? [];
     this.reputation = state.reputation ?? 50;
+    this.activeOrders = state.activeOrders ?? [];
+    this.ordersCompletedToday = state.ordersCompletedToday ?? 0;
+    this.dailyOrderLimit = state.dailyOrderLimit ?? 1;
+    this.reducedMotion = Boolean(state.reducedMotion);
+
+    const theme = ENTERPRISE_THEME[this.chosenEnterpriseId] ?? ENTERPRISE_THEME.grafica;
+    this.playerRig.setThemeColor(theme.hex);
+    this.colliders = buildWorldColliders(this.purchasedUpgrades.includes('upg_exp_deposito_anexo'));
 
     if (prevDay !== this.day) {
-      this.applyDayMood(this.day);
+      this.timeOfDay = 8.5; // Amanhecer fresco ao iniciar novo dia
     }
+    this.weather = getWeatherForDay(this.day);
+
+    const profile = getQualityProfile(this.quality, this.capabilities);
+    const isShopOpen =
+      this.currentStage >= 5 &&
+      this.specializedActionsCompleted.length > 0 &&
+      this.ordersCompletedToday < this.dailyOrderLimit;
+
+    this.shopActors.syncOrdersAndStaff({
+      isShopOpen,
+      activeOrders: this.activeOrders,
+      purchasedUpgrades: this.purchasedUpgrades,
+      themeHex: theme.hex,
+      shadowsEnabled: profile.shadowsEnabled,
+    });
 
     const milestoneScore =
       this.completedActions.length +
@@ -406,6 +823,9 @@ export class CityRenderer3D implements ISceneRenderer {
     this.lastMilestoneScore = milestoneScore;
 
     this.buildProperty();
+    this.syncNearbyInteraction();
+    this.lastEnvKey = '';
+    this.applyEnvironmentVisuals(0);
   }
 
   // --- Qualidade Gráfica & Resolução Dinâmica ---
@@ -436,55 +856,92 @@ export class CityRenderer3D implements ISceneRenderer {
       }
     }
 
-    // Reconstruir imóvel apenas se a transparência do vidro mudar
     this.lastPropertySignature = '';
     this.buildProperty();
   }
 
   // --- Iluminação de Estúdio & Cenário ---
   private setupLighting(profile: ReturnType<typeof getQualityProfile>) {
-    const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.85);
+    const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.92);
     hemiLight.position.set(0, 50, 0);
     this.hemiLight = hemiLight;
     this.lightsGroup.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfff7ed, 1.35);
+    const sunLight = new THREE.DirectionalLight(0xfff7ed, 1.45);
     sunLight.position.set(25, 38, 20);
     sunLight.castShadow = profile.shadowsEnabled;
     sunLight.shadow.mapSize.width = profile.shadowMapSize;
     sunLight.shadow.mapSize.height = profile.shadowMapSize;
     sunLight.shadow.camera.near = 10;
     sunLight.shadow.camera.far = 100;
-    sunLight.shadow.camera.left = -25;
-    sunLight.shadow.camera.right = 25;
-    sunLight.shadow.camera.top = 25;
-    sunLight.shadow.camera.bottom = -25;
-    sunLight.shadow.bias = -0.0006;
-    sunLight.shadow.normalBias = 0.02;
+    sunLight.shadow.camera.left = -28;
+    sunLight.shadow.camera.right = 28;
+    sunLight.shadow.camera.top = 28;
+    sunLight.shadow.camera.bottom = -28;
+    sunLight.shadow.bias = -0.0005;
+    sunLight.shadow.normalBias = 0.025;
     this.sunLight = sunLight;
     this.lightsGroup.add(sunLight);
 
-    const streetLamp = new THREE.PointLight(0xfef08a, 1.2, 18, 1.2);
-    streetLamp.position.set(8, 6.5, 9);
+    const streetLamp = new THREE.PointLight(0xfef08a, 1.4, 22, 1.2);
+    streetLamp.position.set(8, 6.2, 8.6);
     streetLamp.castShadow = false;
+    this.streetLampLight = streetLamp;
     this.lightsGroup.add(streetLamp);
 
-    this.interiorLight = new THREE.PointLight(0xffedd5, 0, 14, 1.5);
-    this.interiorLight.position.set(0, 3.2, 0);
+    this.interiorLight = new THREE.PointLight(0xfff7ed, 0.9, 18, 1.35);
+    this.interiorLight.position.set(0, 4.3, 0);
     this.propertyGroup.add(this.interiorLight);
 
-    this.sparkLight = new THREE.PointLight(0x38bdf8, 0, 8, 2);
-    this.sparkLight.position.set(-2, 2.8, 3.5);
+    this.sparkLight = new THREE.PointLight(0x38bdf8, 0, 9, 2);
+    this.sparkLight.position.set(-2.5, 2.8, 3.2);
     this.propertyGroup.add(this.sparkLight);
   }
 
-  // --- Construção da Cidade ao Redor (com InstancedMesh e Material Pool) ---
-  private buildCityEnvironment(shadowsEnabled: boolean) {
+  // --- Marcadores de Estações Interativas no Piso (visíveis no modo personagem) ---
+  private buildStationMarkers() {
+    const ringGeo = this.pool.getGeometry('station_ring_geo', () => new THREE.RingGeometry(0.55, 0.72, 24));
+    const beaconGeo = this.pool.getGeometry('station_beacon_geo', () => new THREE.OctahedronGeometry(0.18, 0));
+
+    for (const station of WORLD_STATIONS) {
+      const ringMat = this.pool.getBasicMaterial(`station_ring_${station.accentHex}`, {
+        color: station.accentHex,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(station.x, 0.23, station.z);
+      this.stationMarkersGroup.add(ring);
+
+      const beaconMat = this.pool.getStandardMaterial(`station_beacon_${station.accentHex}`, {
+        color: station.accentHex,
+        emissive: station.accentHex,
+        emissiveIntensity: 0.7,
+        roughness: 0.2,
+        metalness: 0.4,
+      });
+      const beacon = new THREE.Mesh(beaconGeo, beaconMat);
+      const baseY = station.insideProperty ? 1.85 : 1.55;
+      beacon.position.set(station.x, baseY, station.z);
+      this.stationMarkersGroup.add(beacon);
+
+      this.stationMarkers.push({ id: station.id, ring, beacon, baseY });
+    }
+
+    this.stationMarkersGroup.visible = false;
+  }
+
+  // --- Construção da Cidade ao Redor (Texturas Procedurais + Modelos Compostos) ---
+  private buildCityEnvironment(shadowsEnabled: boolean, maxAnisotropy: number) {
     const terrainGeo = this.pool.getGeometry('terrain', () => new THREE.PlaneGeometry(180, 180));
     const terrainMat = this.pool.getStandardMaterial('terrain', {
-      color: 0x090d16,
+      color: 0x0b1220,
       roughness: 0.95,
-      metalness: 0.05,
+      metalness: 0.04,
     });
     const terrain = new THREE.Mesh(terrainGeo, terrainMat);
     terrain.rotation.x = -Math.PI / 2;
@@ -492,21 +949,22 @@ export class CityRenderer3D implements ISceneRenderer {
     terrain.receiveShadow = shadowsEnabled;
     this.cityGroup.add(terrain);
 
-    this.createRoads(shadowsEnabled);
-    this.createSidewalks(shadowsEnabled);
+    this.createRoads(shadowsEnabled, maxAnisotropy);
+    this.createSidewalks(shadowsEnabled, maxAnisotropy);
     this.createNeighboringBuildings(shadowsEnabled);
     this.createStreetFurniture(shadowsEnabled);
   }
 
-  private createRoads(shadowsEnabled: boolean) {
-    const roadMat = this.pool.getStandardMaterial('asphalt', {
-      color: 0x1e293b,
-      roughness: 0.85,
-      metalness: 0.1,
+  private createRoads(shadowsEnabled: boolean, maxAnisotropy: number) {
+    const roadTex = createAsphaltTexture(maxAnisotropy, 16, 2);
+    const roadMat = this.pool.getStandardMaterial('asphalt_v2', {
+      map: roadTex,
+      roughness: 0.88,
+      metalness: 0.06,
     });
 
     const mainAvenue = new THREE.Mesh(
-      this.pool.getGeometry('road_main', () => new THREE.PlaneGeometry(120, 12)),
+      this.pool.getGeometry('road_main', () => new THREE.PlaneGeometry(124, 12)),
       roadMat
     );
     mainAvenue.rotation.x = -Math.PI / 2;
@@ -514,22 +972,28 @@ export class CityRenderer3D implements ISceneRenderer {
     mainAvenue.receiveShadow = shadowsEnabled;
     this.cityGroup.add(mainAvenue);
 
+    const sideRoadTex = createAsphaltTexture(maxAnisotropy, 2, 12);
+    const sideRoadMat = this.pool.getStandardMaterial('asphalt_side_v2', {
+      map: sideRoadTex,
+      roughness: 0.88,
+      metalness: 0.06,
+    });
     const sideStreet = new THREE.Mesh(
       this.pool.getGeometry('road_side', () => new THREE.PlaneGeometry(10, 90)),
-      roadMat
+      sideRoadMat
     );
     sideStreet.rotation.x = -Math.PI / 2;
     sideStreet.position.set(20, 0.01, 5);
     sideStreet.receiveShadow = shadowsEnabled;
     this.cityGroup.add(sideStreet);
 
-    // Faixas centrais amarelas via InstancedMesh (1 draw call)
+    // Faixas centrais amarelas via InstancedMesh
     const dashPositions: number[] = [];
     for (let x = -55; x <= 55; x += 6) {
       if (Math.abs(x - 20) < 7) continue;
       dashPositions.push(x);
     }
-    const dashGeo = this.pool.getGeometry('lane_dash', () => new THREE.PlaneGeometry(3, 0.25));
+    const dashGeo = this.pool.getGeometry('lane_dash', () => new THREE.PlaneGeometry(3, 0.24));
     const dashMat = this.pool.getBasicMaterial('lane_dash', {
       color: 0xfacc15,
       polygonOffset: true,
@@ -547,12 +1011,12 @@ export class CityRenderer3D implements ISceneRenderer {
     dashInstances.computeBoundingSphere();
     this.cityGroup.add(dashInstances);
 
-    // Faixa de pedestres via InstancedMesh (1 draw call)
+    // Faixa de pedestres via InstancedMesh
     const zebraZ: number[] = [];
     for (let z = 9; z <= 19; z += 1.3) {
       zebraZ.push(z);
     }
-    const zebraGeo = this.pool.getGeometry('zebra_stripe', () => new THREE.PlaneGeometry(4, 0.75));
+    const zebraGeo = this.pool.getGeometry('zebra_stripe', () => new THREE.PlaneGeometry(4, 0.72));
     const zebraMat = this.pool.getBasicMaterial('zebra_stripe', {
       color: 0xf8fafc,
       polygonOffset: true,
@@ -570,213 +1034,157 @@ export class CityRenderer3D implements ISceneRenderer {
     this.cityGroup.add(zebraInstances);
   }
 
-  private createSidewalks(shadowsEnabled: boolean) {
-    const sidewalkMat = this.pool.getStandardMaterial('sidewalk', {
-      color: 0x475569,
-      roughness: 0.9,
+  private createSidewalks(shadowsEnabled: boolean, maxAnisotropy: number) {
+    const sidewalkTex = createSidewalkTexture(maxAnisotropy, 12, 2);
+    const sidewalkMat = this.pool.getStandardMaterial('sidewalk_v2', {
+      map: sidewalkTex,
+      roughness: 0.88,
       metalness: 0.05,
+    });
+    const curbMat = this.pool.getStandardMaterial('sidewalk_curb', {
+      color: 0x94a3b8,
+      roughness: 0.82,
+      metalness: 0.08,
     });
 
     const playerSidewalk = new THREE.Mesh(
-      this.pool.getGeometry('sidewalk_player', () => new THREE.BoxGeometry(26, 0.2, 5)),
+      this.pool.getGeometry('sidewalk_player', () => new THREE.BoxGeometry(27, 0.2, 5.4)),
       sidewalkMat
     );
-    playerSidewalk.position.set(0, 0.1, 5.5);
+    playerSidewalk.position.set(0, 0.1, 5.4);
     playerSidewalk.receiveShadow = shadowsEnabled;
     this.cityGroup.add(playerSidewalk);
 
-    const oppositeSidewalk = new THREE.Mesh(
-      this.pool.getGeometry('sidewalk_opposite', () => new THREE.BoxGeometry(100, 0.2, 18)),
-      sidewalkMat
+    // Meio-fio frontal detalhado
+    const frontCurb = new THREE.Mesh(
+      this.pool.getGeometry('sidewalk_curb_front', () => new THREE.BoxGeometry(27.2, 0.24, 0.26)),
+      curbMat
     );
-    oppositeSidewalk.position.set(0, 0.1, 30);
+    frontCurb.position.set(0, 0.12, 8.1);
+    frontCurb.receiveShadow = shadowsEnabled;
+    this.cityGroup.add(frontCurb);
+
+    const oppTex = createSidewalkTexture(maxAnisotropy, 28, 5);
+    const oppMat = this.pool.getStandardMaterial('sidewalk_opp_v2', {
+      map: oppTex,
+      roughness: 0.88,
+      metalness: 0.05,
+    });
+    const oppositeSidewalk = new THREE.Mesh(
+      this.pool.getGeometry('sidewalk_opposite', () => new THREE.BoxGeometry(104, 0.2, 18)),
+      oppMat
+    );
+    oppositeSidewalk.position.set(0, 0.1, 29.8);
     oppositeSidewalk.receiveShadow = shadowsEnabled;
     this.cityGroup.add(oppositeSidewalk);
+
+    const oppCurb = new THREE.Mesh(
+      this.pool.getGeometry('sidewalk_curb_opp', () => new THREE.BoxGeometry(104, 0.24, 0.26)),
+      curbMat
+    );
+    oppCurb.position.set(0, 0.12, 20.8);
+    this.cityGroup.add(oppCurb);
   }
 
   private createNeighboringBuildings(shadowsEnabled: boolean) {
-    const specs: Array<[number, number, number, number, number, number, number, number]> = [
-      // [w, h, d, wallColor, winColor, px, py, pz]
-      [14, 18, 12, 0x1e3a8a, 0x38bdf8, -18, 0, -1],
-      [18, 12, 15, 0x334155, 0x94a3b8, 36, 0, 5],
-      [20, 24, 12, 0x475569, 0xfde047, -15, 0, 32],
-      [16, 16, 12, 0x3f3f46, 0x67e8f9, 12, 0, 32],
+    const specs: Array<[number, number, number, number, number, number, number, number, number]> = [
+      // [w, h, d, wallColor, winColor, awningColor, px, py, pz]
+      [14, 18, 12, 0x1e3a8a, 0x7dd3fc, 0x0284c7, -18, 0, -1],
+      [18, 13, 15, 0x334155, 0xbae6fd, 0xd97706, 36, 0, 5],
+      [20, 24, 12, 0x475569, 0xfde047, 0x059669, -15, 0, 32],
+      [16, 17, 12, 0x3f3f46, 0x67e8f9, 0xe11d48, 12, 0, 32],
     ];
 
-    for (const [w, h, d, wallColor, winColor, px, py, pz] of specs) {
-      const b = this.createBuildingBlock(w, h, d, wallColor, winColor, shadowsEnabled);
+    for (const [w, h, d, wallColor, winColor, awningColor, px, py, pz] of specs) {
+      const b = createDetailedNeighborBuilding(
+        this.pool,
+        w,
+        h,
+        d,
+        wallColor,
+        winColor,
+        awningColor,
+        shadowsEnabled
+      );
       b.position.set(px, py, pz);
       this.cityGroup.add(b);
     }
   }
 
-  private createBuildingBlock(
-    w: number,
-    h: number,
-    d: number,
-    wallColor: number,
-    windowColor: number,
-    shadowsEnabled: boolean
-  ): THREE.Group {
-    const group = new THREE.Group();
-
-    const wallMat = this.pool.getStandardMaterial(`bldg_wall_${wallColor}`, {
-      color: wallColor,
-      roughness: 0.7,
-      metalness: 0.15,
-    });
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
-    wall.position.y = h / 2;
-    wall.castShadow = shadowsEnabled;
-    wall.receiveShadow = shadowsEnabled;
-    group.add(wall);
-
-    // Janelas instanciadas (1 draw call por prédio em vez de 30+)
-    const rows = Math.max(1, Math.floor(h / 3) - 1);
-    const cols = Math.max(1, Math.floor(w / 3));
-    const count = rows * cols;
-    const winGeo = this.pool.getGeometry('bldg_window', () => new THREE.BoxGeometry(1.2, 1.6, 0.1));
-    const winMat = this.pool.getStandardMaterial(`bldg_win_${windowColor}`, {
-      color: windowColor,
-      roughness: 0.2,
-      metalness: 0.8,
-      emissive: windowColor,
-      emissiveIntensity: 0.25,
-    });
-    const winInst = new THREE.InstancedMesh(winGeo, winMat, count);
-    _instQuat.identity();
-    let idx = 0;
-    for (let r = 1; r <= rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        _instPos.set((c - (cols - 1) / 2) * 2.8, r * 2.8 + 1, d / 2 + 0.06);
-        _instMatrix.compose(_instPos, _instQuat, _instScale);
-        winInst.setMatrixAt(idx++, _instMatrix);
-      }
-    }
-    winInst.instanceMatrix.needsUpdate = true;
-    winInst.computeBoundingSphere();
-    group.add(winInst);
-
-    const parapetMat = this.pool.getStandardMaterial('parapet_dark', {
-      color: 0x18181b,
-      roughness: 0.9,
-    });
-    const parapet = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.6, d + 0.4), parapetMat);
-    parapet.position.y = h + 0.3;
-    group.add(parapet);
-
-    return group;
-  }
-
   private createStreetFurniture(shadowsEnabled: boolean) {
-    const treePositions = [
-      [-10, 0, 7.2],
-      [10, 0, 7.2],
-      [-28, 0, 7.2],
-      [28, 0, 7.2],
-      [-5, 0, 22],
-      [22, 0, 22],
+    const treeSpecs: Array<[number, number, number, number]> = [
+      [-10.2, 0, 7.2, 1.05],
+      [10.2, 0, 7.2, 0.95],
+      [-28, 0, 7.2, 1.1],
+      [28, 0, 7.2, 1.0],
+      [-5.5, 0, 22.4, 1.05],
+      [22, 0, 22.4, 1.15],
     ];
-    for (const [x, y, z] of treePositions) {
-      const tree = this.createTree(shadowsEnabled);
+    for (const [x, y, z, scale] of treeSpecs) {
+      const tree = createDetailedTree(this.pool, shadowsEnabled, scale);
       tree.position.set(x, y, z);
       this.cityGroup.add(tree);
     }
 
-    const poleMat = this.pool.getStandardMaterial('lamp_pole', {
-      color: 0x334155,
-      metalness: 0.8,
-      roughness: 0.3,
-    });
-    const lampHeadMat = this.pool.getBasicMaterial('lamp_head', { color: 0xfef08a });
-    const poleGeo = this.pool.getGeometry('lamp_pole_geo', () => new THREE.CylinderGeometry(0.12, 0.16, 6, 8));
-    const armGeo = this.pool.getGeometry('lamp_arm_geo', () => new THREE.CylinderGeometry(0.08, 0.08, 1.8, 8));
-    const headGeo = this.pool.getGeometry('lamp_head_geo', () => new THREE.ConeGeometry(0.35, 0.4, 8));
-
-    const lampPositions = [
-      [8, 0, 7.2],
-      [-16, 0, 7.2],
-      [26, 0, 7.2],
+    const lampPositions: Array<[number, number, number]> = [
+      [8.2, 0, 7.4],
+      [-15.5, 0, 7.4],
+      [26, 0, 7.4],
+      [0, 0, 21.4],
     ];
-
     for (const [lx, ly, lz] of lampPositions) {
-      const lampGroup = new THREE.Group();
-      const pole = new THREE.Mesh(poleGeo, poleMat);
-      pole.position.y = 3;
-      lampGroup.add(pole);
-
-      const arm = new THREE.Mesh(armGeo, poleMat);
-      arm.rotation.z = Math.PI / 2;
-      arm.position.set(0.7, 5.8, 0);
-      lampGroup.add(arm);
-
-      const head = new THREE.Mesh(headGeo, lampHeadMat);
-      head.position.set(1.5, 5.6, 0);
-      lampGroup.add(head);
-
-      lampGroup.position.set(lx, ly, lz);
-      this.cityGroup.add(lampGroup);
+      const lamp = createStreetLamp(this.pool, shadowsEnabled);
+      lamp.position.set(lx, ly, lz);
+      if (lz > 15) lamp.rotation.y = Math.PI;
+      this.cityGroup.add(lamp);
     }
 
+    // Bancos de calçada e lixeiras
+    const benchLeft = createStreetBench(this.pool, shadowsEnabled);
+    benchLeft.position.set(-6.8, 0.2, 7.3);
+    this.cityGroup.add(benchLeft);
+
+    const trashRight = createTrashBin(this.pool);
+    trashRight.position.set(6.5, 0.2, 7.3);
+    this.cityGroup.add(trashRight);
+
+    // Ponto de ônibus envidraçado na calçada oposta
+    const busStop = createBusStop(this.pool, shadowsEnabled);
+    busStop.position.set(4.5, 0.2, 22.2);
+    busStop.rotation.y = Math.PI;
+    this.cityGroup.add(busStop);
+
+    // Hidrante detalhado
     const hydrantGroup = new THREE.Group();
     const hydrantMat = this.pool.getStandardMaterial('hydrant', {
       color: 0xdc2626,
-      metalness: 0.6,
-      roughness: 0.4,
+      metalness: 0.55,
+      roughness: 0.38,
     });
     const hydrantBody = new THREE.Mesh(
-      this.pool.getGeometry('hydrant_body', () => new THREE.CylinderGeometry(0.2, 0.25, 0.9, 8)),
+      this.pool.getGeometry('hydrant_body', () => new THREE.CylinderGeometry(0.18, 0.23, 0.85, 10)),
       hydrantMat
     );
-    hydrantBody.position.y = 0.45;
+    hydrantBody.position.y = 0.42;
     hydrantGroup.add(hydrantBody);
-    const hydrantTop = new THREE.Mesh(
-      this.pool.getGeometry('hydrant_top', () => new THREE.SphereGeometry(0.22, 8, 8)),
+    const hydrantCap = new THREE.Mesh(
+      this.pool.getGeometry('hydrant_top', () => new THREE.SphereGeometry(0.2, 10, 8)),
       hydrantMat
     );
-    hydrantTop.position.y = 0.9;
-    hydrantGroup.add(hydrantTop);
-    hydrantGroup.position.set(4, 0.1, 7.3);
+    hydrantCap.position.y = 0.86;
+    hydrantGroup.add(hydrantCap);
+    const nozzle = new THREE.Mesh(
+      this.pool.getGeometry('hydrant_nozzle', () => new THREE.CylinderGeometry(0.08, 0.08, 0.52, 8)),
+      hydrantMat
+    );
+    nozzle.rotation.z = Math.PI / 2;
+    nozzle.position.y = 0.62;
+    hydrantGroup.add(nozzle);
+    hydrantGroup.position.set(4.2, 0.2, 7.5);
     this.cityGroup.add(hydrantGroup);
   }
 
-  private createTree(shadowsEnabled: boolean): THREE.Group {
-    const group = new THREE.Group();
-    const trunkMat = this.pool.getStandardMaterial('tree_trunk', { color: 0x451a03, roughness: 0.9 });
-    const leavesMat = this.pool.getStandardMaterial('tree_leaves', {
-      color: 0x166534,
-      roughness: 0.85,
-      metalness: 0.05,
-    });
-
-    const trunk = new THREE.Mesh(
-      this.pool.getGeometry('tree_trunk_geo', () => new THREE.CylinderGeometry(0.22, 0.35, 3.2, 7)),
-      trunkMat
-    );
-    trunk.position.y = 1.6;
-    trunk.castShadow = shadowsEnabled;
-    group.add(trunk);
-
-    const canopy1 = new THREE.Mesh(
-      this.pool.getGeometry('tree_canopy1_geo', () => new THREE.DodecahedronGeometry(1.6, 1)),
-      leavesMat
-    );
-    canopy1.position.y = 3.6;
-    canopy1.castShadow = shadowsEnabled;
-    group.add(canopy1);
-
-    const canopy2 = new THREE.Mesh(
-      this.pool.getGeometry('tree_canopy2_geo', () => new THREE.DodecahedronGeometry(1.2, 1)),
-      leavesMat
-    );
-    canopy2.position.set(0.3, 4.5, -0.2);
-    canopy2.castShadow = shadowsEnabled;
-    group.add(canopy2);
-
-    return group;
-  }
-
-  // --- Construção e Atualização 3D do Imóvel do Jogador (com descarte limpo) ---
+  // --- Construção e Atualização 3D do Imóvel do Jogador (Entrável em 1ª e 3ª Pessoa!) ---
   public buildProperty() {
     const signature = JSON.stringify({
       c: this.completedActions,
@@ -794,7 +1202,6 @@ export class CityRenderer3D implements ISceneRenderer {
     const profile = getQualityProfile(this.quality, this.capabilities);
     const theme = ENTERPRISE_THEME[this.chosenEnterpriseId] ?? ENTERPRISE_THEME.grafica;
 
-    // Descartar geometrias/materiais/texturas dinâmicos antigos antes de reconstruir
     for (const child of [...this.propertyGroup.children]) {
       if (
         child === this.interiorLight ||
@@ -818,34 +1225,31 @@ export class CityRenderer3D implements ISceneRenderer {
     const hasFacade = this.completedActions.includes('restaurar_fachada');
 
     const ownedUpgrades = new Set(this.purchasedUpgrades);
-    const w = 14;
-    const h = 5.2;
-    const d = 10;
+    const w = PROPERTY_BOUNDS.halfW * 2; // 14
+    const h = PROPERTY_BOUNDS.height; // 5.2
+    const d = PROPERTY_BOUNDS.halfD * 2; // 10
 
-    // 1. Piso Interior
-    const floorMat = this.pool.getStandardMaterial(
-      `prop_floor_${hasFloorRestored ? 'new' : hasCleaning ? 'clean' : 'dirty'}`,
-      {
-        color: hasFloorRestored ? 0xe2e8f0 : hasCleaning ? 0x64748b : 0x334155,
-        roughness: hasFloorRestored ? 0.2 : 0.85,
-        metalness: hasFloorRestored ? 0.3 : 0.1,
-      }
-    );
+    // 1. Piso Interior com Textura Procedural
+    const floorStyle = hasFloorRestored ? 'new' : hasCleaning ? 'clean' : 'dirty';
+    const floorMat = this.pool.getStandardMaterial(`prop_floor_v2_${floorStyle}`, {
+      map: createFloorTexture(floorStyle, profile.maxAnisotropy, 5, 4),
+      roughness: hasFloorRestored ? 0.22 : 0.85,
+      metalness: hasFloorRestored ? 0.22 : 0.05,
+    });
     const floor = new THREE.Mesh(
-      this.pool.getGeometry('prop_floor_geo', () => new THREE.BoxGeometry(w - 0.4, 0.2, d - 0.4)),
+      this.pool.getGeometry('prop_floor_geo', () => new THREE.BoxGeometry(w - 0.3, 0.2, d - 0.3)),
       floorMat
     );
     floor.position.set(0, 0.1, 0);
     floor.receiveShadow = profile.shadowsEnabled;
     this.propertyGroup.add(floor);
 
-    // 2. Paredes do Imóvel
+    // 2. Paredes Estruturais com Textura Procedural (Tijolo / Reboco / Pintura)
     const wallKey = hasPaint ? 'paint' : hasWallsRepaired ? 'repaired' : 'raw';
-    const wallColor = hasPaint ? 0xf8fafc : hasWallsRepaired ? 0x94a3b8 : 0x78350f;
-    const wallMat = this.pool.getStandardMaterial(`prop_wall_${wallKey}`, {
-      color: wallColor,
-      roughness: hasPaint ? 0.5 : 0.9,
-      metalness: hasPaint ? 0.1 : 0.05,
+    const wallMat = this.pool.getStandardMaterial(`prop_wall_v2_${wallKey}`, {
+      map: createWallTexture(wallKey, profile.maxAnisotropy, 4, 2),
+      roughness: hasPaint ? 0.55 : 0.9,
+      metalness: hasPaint ? 0.06 : 0.02,
     });
 
     const backWall = new THREE.Mesh(
@@ -870,122 +1274,200 @@ export class CityRenderer3D implements ISceneRenderer {
     rightWall.receiveShadow = profile.shadowsEnabled;
     this.propertyGroup.add(rightWall);
 
+    // Rodapé interno e luminárias de teto para riqueza na vista em 1ª pessoa
+    const trimMat = this.pool.getStandardMaterial('prop_interior_trim', {
+      color: hasPaint ? 0x334155 : 0x1e293b,
+      roughness: 0.65,
+      metalness: 0.2,
+    });
+    const backTrim = new THREE.Mesh(new THREE.BoxGeometry(w - 0.6, 0.22, 0.08), trimMat);
+    backTrim.position.set(0, 0.31, -d / 2 + 0.24);
+    this.propertyGroup.add(backTrim);
+
+    // Calhas de iluminação LED no teto interno
+    const lampFixtureMat = this.pool.getStandardMaterial('ceiling_fixture', {
+      color: 0x334155,
+      roughness: 0.5,
+      metalness: 0.6,
+    });
+    const lampTubeMat = this.pool.getBasicMaterial(
+      hasElectricity ? 'ceiling_tube_on' : 'ceiling_tube_off',
+      { color: hasElectricity ? 0xfffbeb : 0x475569 }
+    );
+    for (const lx of [-3.4, 3.4]) {
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.12, 4.6), lampFixtureMat);
+      housing.position.set(lx, h - 0.1, 0);
+      this.propertyGroup.add(housing);
+      const tube = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 4.3), lampTubeMat);
+      tube.position.set(lx, h - 0.17, 0);
+      this.propertyGroup.add(tube);
+    }
+
+    // Cobertura + Platibanda + Unidade HVAC detalhada
     const roofMat = this.pool.getStandardMaterial(`prop_roof_${hasWallsRepaired ? 'new' : 'old'}`, {
       color: hasWallsRepaired ? 0x1e293b : 0x451a03,
-      roughness: 0.8,
+      roughness: 0.82,
     });
     const roof = new THREE.Mesh(
-      this.pool.getGeometry('prop_roof_geo', () => new THREE.BoxGeometry(w + 0.6, 0.4, d + 0.6)),
+      this.pool.getGeometry('prop_roof_geo', () => new THREE.BoxGeometry(w + 0.6, 0.36, d + 0.6)),
       roofMat
     );
-    roof.position.set(0, h + 0.2, 0);
+    roof.position.set(0, h + 0.18, 0);
     roof.castShadow = profile.shadowsEnabled;
     this.propertyGroup.add(roof);
 
     if (hasWallsRepaired || hasFacade) {
       const parapet = new THREE.Mesh(
-        this.pool.getGeometry('prop_parapet', () => new THREE.BoxGeometry(w + 0.8, 0.8, d + 0.8)),
+        this.pool.getGeometry('prop_parapet', () => new THREE.BoxGeometry(w + 0.8, 0.72, d + 0.8)),
         this.pool.getStandardMaterial('prop_parapet_mat', { color: 0x0f172a, roughness: 0.7 })
       );
-      parapet.position.set(0, h + 0.6, 0);
+      parapet.position.set(0, h + 0.58, 0);
       this.propertyGroup.add(parapet);
 
       const hvac = new THREE.Mesh(
-        this.pool.getGeometry('prop_hvac', () => new THREE.BoxGeometry(2.2, 1.2, 2.2)),
-        this.pool.getStandardMaterial('prop_hvac_mat', { color: 0x64748b, metalness: 0.7, roughness: 0.4 })
+        this.pool.getGeometry('prop_hvac', () => new THREE.BoxGeometry(2.2, 1.15, 2.2)),
+        this.pool.getStandardMaterial('prop_hvac_mat', { color: 0x64748b, metalness: 0.7, roughness: 0.38 })
       );
       hvac.position.set(-3, h + 1.2, -1.5);
       this.propertyGroup.add(hvac);
     }
 
-    // 3. Fachada Frontal
-    if (hasDoorsWindows) {
-      const pillarGeo = this.pool.getGeometry('prop_pillar', () => new THREE.BoxGeometry(2.5, h, 0.4));
-      const pLeft = new THREE.Mesh(pillarGeo, wallMat);
-      pLeft.position.set(-w / 2 + 1.25, h / 2, d / 2);
-      this.propertyGroup.add(pLeft);
+    // 3. Fachada Frontal com Entrada Transitável (porta aberta para 1ª e 3ª pessoa!)
+    const pillarGeo = this.pool.getGeometry('prop_pillar_v2', () => new THREE.BoxGeometry(2.0, h, 0.42));
+    const pLeft = new THREE.Mesh(pillarGeo, wallMat);
+    pLeft.position.set(-w / 2 + 1.0, h / 2, d / 2);
+    pLeft.castShadow = profile.shadowsEnabled;
+    this.propertyGroup.add(pLeft);
 
-      const pRight = new THREE.Mesh(pillarGeo, wallMat);
-      pRight.position.set(w / 2 - 1.25, h / 2, d / 2);
-      this.propertyGroup.add(pRight);
+    const pRight = new THREE.Mesh(pillarGeo, wallMat);
+    pRight.position.set(w / 2 - 1.0, h / 2, d / 2);
+    pRight.castShadow = profile.shadowsEnabled;
+    this.propertyGroup.add(pRight);
+
+    // Verga superior acima da entrada e vitrines
+    const headerBeam = new THREE.Mesh(
+      this.pool.getGeometry('prop_front_header', () => new THREE.BoxGeometry(w - 3.6, 1.5, 0.42)),
+      wallMat
+    );
+    headerBeam.position.set(0, h - 0.75, d / 2);
+    this.propertyGroup.add(headerBeam);
+
+    const alumMat = this.pool.getStandardMaterial('door_aluminum', {
+      color: 0x0f172a,
+      metalness: 0.82,
+      roughness: 0.25,
+    });
+
+    if (hasDoorsWindows) {
+      // Mureta baixa abaixo das vitrines laterais
+      const sillGeo = this.pool.getGeometry('prop_win_sill', () => new THREE.BoxGeometry(3.65, 0.68, 0.42));
+      for (const wx of [-3.2, 3.2]) {
+        const sill = new THREE.Mesh(sillGeo, wallMat);
+        sill.position.set(wx, 0.34, d / 2);
+        this.propertyGroup.add(sill);
+      }
 
       const glassMat = new THREE.MeshPhysicalMaterial({
         color: 0x93c5fd,
         metalness: 0.1,
         roughness: 0.06,
-        transmission: profile.enableTransmission ? 0.75 : 0,
+        transmission: profile.enableTransmission ? 0.72 : 0,
         transparent: true,
-        opacity: profile.enableTransmission ? 0.85 : 0.42,
+        opacity: profile.enableTransmission ? 0.78 : 0.36,
         ior: 1.5,
         depthWrite: false,
       });
 
-      const winGeo = this.pool.getGeometry('prop_front_win', () => new THREE.BoxGeometry(3.5, 3.2, 0.1));
-      const windowLeft = new THREE.Mesh(winGeo, glassMat);
-      windowLeft.position.set(-3.2, 2.2, d / 2);
-      windowLeft.renderOrder = 2;
-      this.propertyGroup.add(windowLeft);
+      const winGeo = this.pool.getGeometry('prop_front_win_v2', () => new THREE.BoxGeometry(3.55, 2.95, 0.08));
+      for (const wx of [-3.2, 3.2]) {
+        const win = new THREE.Mesh(winGeo, glassMat);
+        win.position.set(wx, 2.18, d / 2);
+        win.renderOrder = 2;
+        this.propertyGroup.add(win);
 
-      const windowRight = new THREE.Mesh(winGeo, glassMat);
-      windowRight.position.set(3.2, 2.2, d / 2);
-      windowRight.renderOrder = 2;
-      this.propertyGroup.add(windowRight);
-
-      const doorFrame = new THREE.Mesh(
-        this.pool.getGeometry('prop_door_frame', () => new THREE.BoxGeometry(2.2, 3.4, 0.15)),
-        this.pool.getStandardMaterial('door_aluminum', { color: 0x0f172a, metalness: 0.8, roughness: 0.3 })
-      );
-      doorFrame.position.set(0, 1.8, d / 2);
-      this.propertyGroup.add(doorFrame);
-    } else {
-      const woodPlankMat = this.pool.getStandardMaterial('wood_plank', { color: 0x78350f, roughness: 0.9 });
-      const plankGeo = this.pool.getGeometry('wood_plank_geo', () => new THREE.BoxGeometry(11, 0.45, 0.1));
-      for (let i = 0; i < 7; i++) {
-        const plank = new THREE.Mesh(plankGeo, woodPlankMat);
-        // Deslocamento determinístico (sem saltos visuais entre reconstruções)
-        const jitter = ((i * 37) % 10 - 5) * 0.008;
-        plank.position.set(0, 0.8 + i * 0.6, d / 2 + jitter);
-        plank.rotation.z = jitter * 0.8;
-        this.propertyGroup.add(plank);
+        // Esquadria central metálica na vitrine
+        const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.08, 3.0, 0.14), alumMat);
+        mullion.position.set(wx, 2.18, d / 2);
+        this.propertyGroup.add(mullion);
       }
+
+      // Batente da porta central (vão livre de 2.7m) + portas de vidro entreabertas
+      const jambGeo = new THREE.BoxGeometry(0.14, 3.6, 0.24);
+      const jambL = new THREE.Mesh(jambGeo, alumMat);
+      jambL.position.set(-1.38, 1.85, d / 2);
+      const jambR = new THREE.Mesh(jambGeo, alumMat);
+      jambR.position.set(1.38, 1.85, d / 2);
+      const jambTop = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.16, 0.24), alumMat);
+      jambTop.position.set(0, 3.62, d / 2);
+      this.propertyGroup.add(jambL, jambR, jambTop);
+
+      // Folhas de porta de vidro abertas para dentro convidando o jogador a entrar
+      const doorLeafGeo = new THREE.BoxGeometry(1.15, 3.3, 0.06);
+      const leafL = new THREE.Mesh(doorLeafGeo, glassMat);
+      leafL.position.set(-1.32, 1.85, d / 2 - 0.45);
+      leafL.rotation.y = 1.05;
+      const leafR = new THREE.Mesh(doorLeafGeo, glassMat);
+      leafR.position.set(1.32, 1.85, d / 2 - 0.45);
+      leafR.rotation.y = -1.05;
+      this.propertyGroup.add(leafL, leafR);
+    } else {
+      // Estágios iniciais: tábuas de madeira nas vitrines laterais, mantendo o vão central transitável!
+      const woodPlankMat = this.pool.getStandardMaterial('wood_plank_v2', {
+        map: createWoodTexture(profile.maxAnisotropy, 2, 1),
+        roughness: 0.9,
+      });
+      const sidePlankGeo = this.pool.getGeometry('wood_plank_side', () => new THREE.BoxGeometry(3.85, 0.42, 0.1));
+      for (const sideX of [-3.25, 3.25]) {
+        for (let i = 0; i < 6; i++) {
+          const plank = new THREE.Mesh(sidePlankGeo, woodPlankMat);
+          const jitter = (((i + (sideX > 0 ? 3 : 0)) * 37) % 10 - 5) * 0.01;
+          plank.position.set(sideX, 0.55 + i * 0.56, d / 2 + jitter);
+          plank.rotation.z = jitter * 0.9;
+          this.propertyGroup.add(plank);
+        }
+      }
+      // Batente rústico no vão de entrada
+      const rusticJambL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.5, 0.22), woodPlankMat);
+      rusticJambL.position.set(-1.38, 1.85, d / 2);
+      const rusticJambR = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.5, 0.22), woodPlankMat);
+      rusticJambR.position.set(1.38, 1.85, d / 2);
+      this.propertyGroup.add(rusticJambL, rusticJambR);
     }
 
-    // 4. Fachada Comercial, Letreiro Neon e Toldo (Temático por Segmento + Nível)
+    // 4. Fachada Comercial, Letreiro Neon e Toldo
     if (hasFacade || this.currentStage >= 5) {
-      const awning = this.createAwning(w - 1, 2.2, profile.maxAnisotropy);
-      awning.position.set(0, 4.1, d / 2 + 1.1);
+      const awning = this.createAwning(w - 0.8, 2.2, profile.maxAnisotropy);
+      awning.position.set(0, 4.15, d / 2 + 1.05);
       this.propertyGroup.add(awning);
 
-      const sign = this.createSignboard(w - 2, 1.4, d / 2 + 0.3, h + 0.3, profile.maxAnisotropy);
+      const sign = this.createSignboard(w - 2, 1.4, d / 2 + 0.34, h + 0.32, profile.maxAnisotropy);
       this.propertyGroup.add(sign);
 
-      const planterMat = this.pool.getStandardMaterial('planter', { color: 0x334155, roughness: 0.7 });
-      const foliageMat = this.pool.getStandardMaterial('foliage', { color: 0x15803d, roughness: 0.9 });
-      const planterGeo = this.pool.getGeometry('planter_geo', () => new THREE.BoxGeometry(0.8, 0.7, 0.8));
-      const shrubGeo = this.pool.getGeometry('shrub_geo', () => new THREE.SphereGeometry(0.5, 8, 8));
+      const planterMat = this.pool.getStandardMaterial('planter', { color: 0x334155, roughness: 0.72 });
+      const foliageMat = this.pool.getStandardMaterial('foliage', { color: 0x15803d, roughness: 0.85 });
+      const planterGeo = this.pool.getGeometry('planter_geo', () => new THREE.BoxGeometry(0.85, 0.7, 0.85));
+      const shrubGeo = this.pool.getGeometry('shrub_geo', () => new THREE.DodecahedronGeometry(0.52, 1));
 
-      for (const px of [-4.5, 4.5]) {
+      for (const px of [-4.6, 4.6]) {
         const planter = new THREE.Mesh(planterGeo, planterMat);
-        planter.position.set(px, 0.45, d / 2 + 0.6);
+        planter.position.set(px, 0.5, d / 2 + 0.65);
         this.propertyGroup.add(planter);
 
         const shrub = new THREE.Mesh(shrubGeo, foliageMat);
-        shrub.position.set(px, 1.0, d / 2 + 0.6);
+        shrub.position.set(px, 1.05, d / 2 + 0.65);
         this.propertyGroup.add(shrub);
       }
 
-      // Faixa LED no topo a partir do Nível 2
       if (this.businessLevel >= 2) {
         const ledMat = this.pool.getBasicMaterial(`led_strip_${theme.hex}`, { color: theme.hex });
         const ledBar = new THREE.Mesh(
           this.pool.getGeometry('prop_led_bar', () => new THREE.BoxGeometry(w + 0.85, 0.14, 0.16)),
           ledMat
         );
-        ledBar.position.set(0, h + 1.05, d / 2 + 0.42);
+        ledBar.position.set(0, h + 1.02, d / 2 + 0.42);
         this.propertyGroup.add(ledBar);
       }
 
-      // Pilares iluminados premium a partir do Nível 4
       if (this.businessLevel >= 4) {
         const goldMat = this.pool.getStandardMaterial('prop_gold_accent', {
           color: 0xfacc15,
@@ -1029,14 +1511,14 @@ export class CityRenderer3D implements ISceneRenderer {
         metalness: 0.3,
       });
       const glowMat = this.pool.getBasicMaterial(`upg_showroom_glow_${theme.hex}`, { color: theme.hex });
-      const pedGeo = this.pool.getGeometry('upg_showroom_geo', () => new THREE.CylinderGeometry(0.55, 0.65, 1.0, 12));
-      const orbGeo = this.pool.getGeometry('upg_showroom_orb', () => new THREE.OctahedronGeometry(0.32, 0));
+      const pedGeo = this.pool.getGeometry('upg_showroom_geo', () => new THREE.CylinderGeometry(0.48, 0.56, 0.9, 12));
+      const orbGeo = this.pool.getGeometry('upg_showroom_orb', () => new THREE.OctahedronGeometry(0.28, 0));
       for (const sx of [-3.2, 3.2]) {
         const ped = new THREE.Mesh(pedGeo, pedMat);
-        ped.position.set(sx, 0.7, d / 2 - 1.3);
+        ped.position.set(sx, 0.65, d / 2 - 1.0);
         this.propertyGroup.add(ped);
         const orb = new THREE.Mesh(orbGeo, glowMat);
-        orb.position.set(sx, 1.55, d / 2 - 1.3);
+        orb.position.set(sx, 1.4, d / 2 - 1.0);
         this.propertyGroup.add(orb);
       }
     }
@@ -1048,7 +1530,7 @@ export class CityRenderer3D implements ISceneRenderer {
         emissiveIntensity: 0.2,
         roughness: 0.4,
       });
-      const poleMat = this.pool.getStandardMaterial('lamp_pole', { color: 0x334155, metalness: 0.8, roughness: 0.3 });
+      const poleMat = this.pool.getStandardMaterial('lamp_metal_v2', { color: 0x334155, metalness: 0.78, roughness: 0.3 });
       const pole = new THREE.Mesh(
         this.pool.getGeometry('upg_flag_pole', () => new THREE.CylinderGeometry(0.06, 0.08, 3.6, 8)),
         poleMat
@@ -1081,29 +1563,38 @@ export class CityRenderer3D implements ISceneRenderer {
       this.propertyGroup.add(shutter);
     }
 
-    // 5. Entulhos e Lixo
+    // 4C. Mobilia Interativa Interna (Balcão, Mesa de Gestão e Bancada de Melhorias)
+    const stationsFurniture = buildInteriorStationsFurniture(
+      this.pool,
+      theme.hex,
+      hasCleaning || this.currentStage >= 2,
+      profile.shadowsEnabled
+    );
+    this.propertyGroup.add(stationsFurniture);
+
+    // 5. Entulhos e Lixo (fora do corredor central para permitir caminhar dentro)
     this.clearGroupChildren(this.debrisGroup);
     if (!hasRubbleCleared) {
       this.buildDebrisPiles();
     }
 
-    // 6. Iluminação interna e faísca
+    // 6. Iluminação interna (sempre um mínimo suave para legibilidade em 1ª pessoa)
     if (this.interiorLight) {
-      this.interiorLight.intensity = hasElectricity ? 2.5 + (this.businessLevel - 1) * 0.35 : 0;
+      this.interiorLight.intensity = hasElectricity ? 2.6 + (this.businessLevel - 1) * 0.35 : 0.75;
     }
     if (this.sparkLight) {
       this.sparkLight.intensity = !hasElectricity ? 1.5 : 0;
     }
 
-    // 7. Equipamentos e Props Especializados dos 10 Segmentos
-    this.buildSpecializedProps();
+    // 7. Equipamentos Especializados Compostos dos 10 Segmentos
+    this.buildSpecializedProps(profile.shadowsEnabled);
 
-    // 8. Contorno sutil de seleção (visível ao passar o mouse sobre o imóvel)
+    // 8. Contorno sutil de seleção (overview hover)
     const outlineGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(w + 0.6, 0.25, d + 0.6));
     const outlineMat = new THREE.LineBasicMaterial({
       color: theme.hex,
       transparent: true,
-      opacity: this.isHoveredOnProperty ? 0.9 : 0.0,
+      opacity: this.isHoveredOnProperty && !this.isCharacterMode() ? 0.9 : 0.0,
     });
     this.hoverOutlineMesh = new THREE.LineSegments(outlineGeo, outlineMat);
     this.hoverOutlineMesh.position.set(0, 0.16, 0);
@@ -1130,8 +1621,8 @@ export class CityRenderer3D implements ISceneRenderer {
 
     const awningMat = new THREE.MeshStandardMaterial({
       map: canvasTexture,
-      roughness: 0.8,
-      metalness: 0.1,
+      roughness: 0.78,
+      metalness: 0.08,
       side: THREE.DoubleSide,
     });
 
@@ -1211,262 +1702,118 @@ export class CityRenderer3D implements ISceneRenderer {
 
   private buildDebrisPiles() {
     const brickMat = this.pool.getStandardMaterial('debris_brick', { color: 0x991b1b, roughness: 0.9 });
-    const trashMat = this.pool.getStandardMaterial('debris_trash', { color: 0x1e293b, roughness: 0.6 });
-    const brickGeo = this.pool.getGeometry('debris_brick_geo', () => new THREE.BoxGeometry(0.95, 0.4, 0.6));
+    const trashMat = this.pool.getStandardMaterial('debris_trash', { color: 0x1e293b, roughness: 0.65 });
+    const brickGeo = this.pool.getGeometry('debris_brick_geo', () => new THREE.BoxGeometry(0.85, 0.36, 0.55));
 
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < 8; i++) {
       const brick = new THREE.Mesh(brickGeo, brickMat);
       const angle = i * 1.1;
       brick.position.set(
-        3 + Math.cos(angle) * 0.9,
-        0.2 + i * 0.14,
-        3 + Math.sin(angle) * 0.9
+        -2.6 + Math.cos(angle) * 0.8,
+        0.3 + i * 0.12,
+        2.8 + Math.sin(angle) * 0.7
       );
       brick.rotation.set(i * 0.3, i * 0.7, i * 0.2);
       this.debrisGroup.add(brick);
     }
 
     const bag = new THREE.Mesh(
-      this.pool.getGeometry('debris_bag_geo', () => new THREE.DodecahedronGeometry(0.7, 1)),
+      this.pool.getGeometry('debris_bag_geo', () => new THREE.DodecahedronGeometry(0.6, 1)),
       trashMat
     );
-    bag.position.set(-4, 0.6, 2.5);
+    bag.position.set(-5.2, 0.58, 3.2);
     this.debrisGroup.add(bag);
   }
 
-  private buildSpecializedProps() {
+  private buildSpecializedProps(shadowsEnabled: boolean) {
     this.clearGroupChildren(this.specializedPropsGroup);
     if (this.currentStage < 4 && this.specializedActionsCompleted.length === 0) return;
 
-    const entId = this.chosenEnterpriseId;
-
-    if (entId === 'grafica') {
-      const printer = new THREE.Group();
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(4.2, 1.8, 1.8),
-        this.pool.getStandardMaterial('prop_steel', { color: 0x334155, metalness: 0.7, roughness: 0.3 })
-      );
-      body.position.set(-2, 1.0, 0);
-      printer.add(body);
-      const screen = new THREE.Mesh(
-        new THREE.BoxGeometry(0.8, 0.5, 0.1),
-        this.pool.getBasicMaterial('prop_screen', { color: 0x38bdf8 })
-      );
-      screen.position.set(-1.2, 2.0, 0.8);
-      printer.add(screen);
-      this.specializedPropsGroup.add(printer);
-    } else if (entId === 'padaria') {
-      const oven = new THREE.Mesh(
-        new THREE.BoxGeometry(3.0, 3.2, 2.5),
-        this.pool.getStandardMaterial('prop_oven', { color: 0x78350f, roughness: 0.9 })
-      );
-      oven.position.set(-3.5, 1.6, -2);
-      this.specializedPropsGroup.add(oven);
-      const counter = new THREE.Mesh(
-        new THREE.BoxGeometry(4.0, 1.2, 1.2),
-        this.pool.getStandardMaterial('prop_bakery_counter', { color: 0xfef08a, roughness: 0.2, metalness: 0.6 })
-      );
-      counter.position.set(1.5, 0.7, 1.5);
-      this.specializedPropsGroup.add(counter);
-    } else if (entId === 'oficina') {
-      const colMat = this.pool.getStandardMaterial('prop_lift_red', { color: 0xdc2626, metalness: 0.8, roughness: 0.2 });
-      const colGeo = new THREE.BoxGeometry(0.4, 4.5, 0.4);
-      const c1 = new THREE.Mesh(colGeo, colMat);
-      c1.position.set(-2.5, 2.25, 0);
-      const c2 = new THREE.Mesh(colGeo, colMat);
-      c2.position.set(2.5, 2.25, 0);
-      this.specializedPropsGroup.add(c1, c2);
-    } else if (entId === 'assistencia') {
-      const bench = new THREE.Mesh(
-        new THREE.BoxGeometry(3.5, 1.1, 1.6),
-        this.pool.getStandardMaterial('prop_tech_blue', { color: 0x0284c7, metalness: 0.5, roughness: 0.4 })
-      );
-      bench.position.set(0, 0.65, 0);
-      this.specializedPropsGroup.add(bench);
-    } else if (entId === 'estudio') {
-      const tripod = new THREE.Mesh(
-        new THREE.ConeGeometry(0.6, 2.2, 4),
-        this.pool.getStandardMaterial('prop_dark_metal', { color: 0x0f172a, metalness: 0.9, roughness: 0.2 })
-      );
-      tripod.position.set(2, 1.1, 2);
-      this.specializedPropsGroup.add(tripod);
-    } else if (entId === 'roupas') {
-      const rack = new THREE.Mesh(
-        new THREE.BoxGeometry(3.5, 2.0, 0.8),
-        this.pool.getStandardMaterial('prop_chrome', { color: 0xe2e8f0, metalness: 0.9, roughness: 0.1 })
-      );
-      rack.position.set(-2, 1.0, 1.2);
-      this.specializedPropsGroup.add(rack);
-    } else if (entId === 'eletronicos') {
-      const showcase = new THREE.Mesh(
-        new THREE.BoxGeometry(4.2, 1.3, 1.2),
-        this.pool.getStandardMaterial('prop_elec_glass', { color: 0x38bdf8, metalness: 0.6, roughness: 0.2 })
-      );
-      showcase.position.set(0, 0.75, 1.0);
-      this.specializedPropsGroup.add(showcase);
-    } else if (entId === 'brinquedos') {
-      const shelf = new THREE.Mesh(
-        new THREE.BoxGeometry(3.6, 2.2, 1.0),
-        this.pool.getStandardMaterial('prop_toys_amber', { color: 0xf59e0b, roughness: 0.5, metalness: 0.1 })
-      );
-      shelf.position.set(-1.5, 1.1, 0);
-      this.specializedPropsGroup.add(shelf);
-    } else if (entId === 'marcenaria') {
-      const sawTable = new THREE.Mesh(
-        new THREE.BoxGeometry(3.4, 1.0, 2.0),
-        this.pool.getStandardMaterial('prop_wood_table', { color: 0xb45309, roughness: 0.8 })
-      );
-      sawTable.position.set(0, 0.6, -0.5);
-      this.specializedPropsGroup.add(sawTable);
-    } else {
-      const desk = new THREE.Mesh(
-        new THREE.BoxGeometry(3.4, 1.0, 1.5),
-        this.pool.getStandardMaterial('prop_agency_desk', { color: 0x1e293b, metalness: 0.4, roughness: 0.5 })
-      );
-      desk.position.set(0, 0.6, 0);
-      this.specializedPropsGroup.add(desk);
-    }
+    const props = buildDetailedSegmentEquipment(this.pool, this.chosenEnterpriseId, shadowsEnabled);
+    this.specializedPropsGroup.add(props);
   }
 
-  // --- Frota Urbana de Veículos 3D ---
+  // --- Frota Urbana de Veículos 3D Compostos ---
   private initCars(shadowsEnabled: boolean) {
     const carColors = [0xdc2626, 0x2563eb, 0xfacc15, 0xf8fafc, 0x16a34a, 0x7c3aed];
 
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 6; i++) {
       const isEast = i % 2 === 0;
       const color = carColors[i % carColors.length];
-      const carGroup = this.createCarMesh(color, shadowsEnabled);
-      const laneZ = isEast ? 12 : 16;
-      const startX = -50 + i * 24;
+      const variant = i % 3 === 1 ? 'van' : 'sedan';
+      const { group, wheels } = createDetailedCar(this.pool, color, variant, shadowsEnabled);
+      const laneZ = isEast ? 11.8 : 16.2;
+      const startX = -52 + i * 21;
 
-      carGroup.position.set(startX, 0, laneZ);
-      if (!isEast) carGroup.rotation.y = Math.PI;
+      group.position.set(startX, 0.02, laneZ);
+      if (!isEast) group.rotation.y = Math.PI;
 
-      this.carsGroup.add(carGroup);
+      this.carsGroup.add(group);
       this.cars.push({
-        group: carGroup,
-        wheels: (carGroup.userData.wheels as THREE.Mesh[]) || [],
+        group,
+        wheels,
         lane: isEast ? 'east' : 'west',
-        speed: (isEast ? 1 : -1) * (14 + (i % 3) * 2.2),
+        speed: (isEast ? 1 : -1) * (12 + (i % 3) * 2.4),
       });
     }
   }
 
-  private createCarMesh(bodyColor: number, shadowsEnabled: boolean): THREE.Group {
-    const car = new THREE.Group();
+  // --- Pedestres 3D Articulados ---
+  private initPedestrians(shadowsEnabled: boolean) {
+    const shirtColors = [0x38bdf8, 0xef4444, 0x10b981, 0xa855f7, 0xf97316, 0xeab308];
+    const skinColors = [0xe6b58a, 0xc68652, 0xf3cfb6, 0x8d5524];
+    const hairColors = [0x1c1411, 0x451a03, 0x0f172a, 0x713f12];
 
-    const bodyMat = this.pool.getStandardMaterial(`car_body_${bodyColor}`, {
-      color: bodyColor,
-      metalness: 0.85,
-      roughness: 0.25,
-    });
-    const body = new THREE.Mesh(
-      this.pool.getGeometry('car_body_geo', () => new THREE.BoxGeometry(4.2, 0.8, 1.8)),
-      bodyMat
-    );
-    body.position.y = 0.65;
-    body.castShadow = shadowsEnabled;
-    car.add(body);
-
-    const cabinMat = this.pool.getStandardMaterial('car_cabin', {
-      color: 0x0f172a,
-      metalness: 0.9,
-      roughness: 0.1,
-    });
-    const cabin = new THREE.Mesh(
-      this.pool.getGeometry('car_cabin_geo', () => new THREE.BoxGeometry(2.4, 0.75, 1.6)),
-      cabinMat
-    );
-    cabin.position.set(-0.2, 1.4, 0);
-    cabin.castShadow = shadowsEnabled;
-    car.add(cabin);
-
-    const lightMat = this.pool.getBasicMaterial('car_headlight', { color: 0xfef08a });
-    const lightGeo = this.pool.getGeometry('car_headlight_geo', () => new THREE.BoxGeometry(0.1, 0.2, 0.35));
-    const headlightR = new THREE.Mesh(lightGeo, lightMat);
-    headlightR.position.set(2.1, 0.65, 0.6);
-    const headlightL = new THREE.Mesh(lightGeo, lightMat);
-    headlightL.position.set(2.1, 0.65, -0.6);
-    car.add(headlightR, headlightL);
-
-    const wheelMat = this.pool.getStandardMaterial('car_wheel', { color: 0x18181b, roughness: 0.9 });
-    const wheelGeo = this.pool.getGeometry('car_wheel_geo', () => {
-      const geo = new THREE.CylinderGeometry(0.38, 0.38, 0.3, 12);
-      geo.rotateZ(Math.PI / 2);
-      return geo;
-    });
-
-    const wheels: THREE.Mesh[] = [];
-    const offsets = [
-      [1.3, 0.38, 0.95],
-      [1.3, 0.38, -0.95],
-      [-1.3, 0.38, 0.95],
-      [-1.3, 0.38, -0.95],
-    ];
-    for (const [wx, wy, wz] of offsets) {
-      const wheel = new THREE.Mesh(wheelGeo, wheelMat);
-      wheel.position.set(wx, wy, wz);
-      car.add(wheel);
-      wheels.push(wheel);
-    }
-
-    car.userData.wheels = wheels;
-    return car;
-  }
-
-  // --- Pedestres 3D ---
-  private initPedestrians() {
-    const shirtColors = [0x38bdf8, 0xef4444, 0x10b981, 0xa855f7, 0xf97316];
-
-    for (let i = 0; i < 6; i++) {
-      const ped = this.createPedestrianMesh(shirtColors[i % shirtColors.length]);
-      const isFrontSidewalk = i < 3;
-      ped.position.set(-15 + i * 8, 0, isFrontSidewalk ? 6.5 : 23);
-      this.pedestriansGroup.add(ped);
+    for (let i = 0; i < 7; i++) {
+      const { group, legs, arms } = createDetailedPedestrian(
+        this.pool,
+        shirtColors[i % shirtColors.length],
+        skinColors[i % skinColors.length],
+        hairColors[i % hairColors.length],
+        i % 2 === 0,
+        shadowsEnabled
+      );
+      const isFrontSidewalk = i < 4;
+      const dir = i % 2 === 0 ? 1 : -1;
+      group.position.set(-18 + i * 6.5, 0.2, isFrontSidewalk ? 6.8 : 22.8);
+      group.rotation.y = dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+      this.pedestriansGroup.add(group);
 
       this.pedestrians.push({
-        group: ped,
-        legs: (ped.userData.legs as THREE.Mesh[]) || [],
+        group,
+        legs,
+        arms,
         path: isFrontSidewalk ? 'sidewalk_front' : 'sidewalk_cross',
-        direction: i % 2 === 0 ? 1 : -1,
-        speed: 1.8 + (i % 3) * 0.3,
+        direction: dir,
+        speed: 1.55 + (i % 3) * 0.28,
       });
     }
   }
 
-  private createPedestrianMesh(shirtColor: number): THREE.Group {
-    const group = new THREE.Group();
-    const shirtMat = this.pool.getStandardMaterial(`ped_shirt_${shirtColor}`, { color: shirtColor, roughness: 0.8 });
-    const torso = new THREE.Mesh(
-      this.pool.getGeometry('ped_torso', () => new THREE.BoxGeometry(0.5, 0.7, 0.3)),
-      shirtMat
-    );
-    torso.position.y = 1.15;
-    group.add(torso);
-
-    const headMat = this.pool.getStandardMaterial('ped_head', { color: 0xfbbf24, roughness: 0.6 });
-    const head = new THREE.Mesh(
-      this.pool.getGeometry('ped_head_geo', () => new THREE.SphereGeometry(0.2, 8, 8)),
-      headMat
-    );
-    head.position.y = 1.7;
-    group.add(head);
-
-    const pantsMat = this.pool.getStandardMaterial('ped_pants', { color: 0x1e293b, roughness: 0.9 });
-    const legGeo = this.pool.getGeometry('ped_leg_geo', () => new THREE.BoxGeometry(0.18, 0.7, 0.2));
-    const legL = new THREE.Mesh(legGeo, pantsMat);
-    legL.position.set(-0.14, 0.45, 0);
-    const legR = new THREE.Mesh(legGeo, pantsMat);
-    legR.position.set(0.14, 0.45, 0);
-    group.add(legL, legR);
-
-    group.userData.legs = [legL, legR];
-    return group;
-  }
-
-  // --- Interatividade de Pointer / Raycasting (throttled) ---
+  // --- Interatividade de Pointer / Raycasting / Freelook ---
   private handlePointerMove = (e: PointerEvent) => {
-    if (this.isDisposed || this.isContextLost || e.pointerType === 'touch') return;
+    if (this.isDisposed || this.isContextLost) return;
+
+    // Olhar em 1ª / 3ª pessoa arrastando na tela
+    if (this.isCharacterMode() && e.pointerId === this.lookPointerId) {
+      const dx = e.clientX - this.lookLastX;
+      const dy = e.clientY - this.lookLastY;
+      this.lookLastX = e.clientX;
+      this.lookLastY = e.clientY;
+
+      const sensitivity = this.activeCameraPreset === 'first_person' ? 0.0052 : 0.0062;
+      this.lookYaw -= dx * sensitivity;
+
+      if (this.activeCameraPreset === 'first_person') {
+        this.lookPitch = THREE.MathUtils.clamp(this.lookPitch - dy * sensitivity, -1.12, 1.12);
+      } else {
+        this.lookPitch = THREE.MathUtils.clamp(this.lookPitch + dy * sensitivity, -0.15, 0.95);
+      }
+      return;
+    }
+
+    if (e.pointerType === 'touch' || this.isCharacterMode()) return;
+
     const now = performance.now();
     if (now - this.lastHoverCheckAt < 50) return;
     this.lastHoverCheckAt = now;
@@ -1489,12 +1836,35 @@ export class CityRenderer3D implements ISceneRenderer {
 
   public handleClick(screenX: number, screenY: number) {
     if (this.isDisposed || this.isContextLost) return;
+
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     this.mouse.x = ((screenX - rect.left) / rect.width) * 2 - 1;
     this.mouse.y = -((screenY - rect.top) / rect.height) * 2 + 1;
-
     this.raycaster.setFromCamera(this.mouse, this.camera);
+
+    // 1. Clique direto em qualquer cliente 3D na fila abre o atendimento na hora!
+    const customerHits = this.shopActors.getCustomerHitMeshes();
+    if (customerHits.length > 0) {
+      const hitCustomer = this.raycaster.intersectObjects(customerHits, false);
+      if (hitCustomer.length > 0) {
+        const orderId = hitCustomer[0].object.userData.orderId as string | undefined;
+        if (orderId) {
+          this.callbacks.onWorldInteract?.('serve_order', orderId);
+          return;
+        }
+      }
+    }
+
+    // 2. Em 1ª ou 3ª pessoa, clicar perto de uma estação interage com ela
+    if (this.isCharacterMode()) {
+      if (this.currentNearbyInteraction) {
+        this.triggerInteract();
+      }
+      return;
+    }
+
+    // 3. Em modo panorâmico, clicar no imóvel abre o Planejamento
     if (this.propertyHitMesh) {
       const intersects = this.raycaster.intersectObject(this.propertyHitMesh, false);
       if (intersects.length > 0) {
@@ -1503,12 +1873,35 @@ export class CityRenderer3D implements ISceneRenderer {
     }
   }
 
-  // --- Câmera e Presets 3D ---
+  // --- Câmera e Presets 3D (Overview + 3ª Pessoa + 1ª Pessoa) ---
   public centerOnProperty() {
+    if (this.isCharacterMode()) {
+      // Reposiciona o personagem diante da entrada olhando para o negócio
+      this.playerPos.set(0, 0.2, 7.2);
+      this.playerVelY = 0;
+      this.playerIsGrounded = true;
+      this.lookYaw = Math.PI;
+      this.lookPitch = this.activeCameraPreset === 'first_person' ? 0.0 : 0.24;
+      this.playerFacingYaw = Math.PI;
+      this.playerRig.root.position.copy(this.playerPos);
+      this.playerRig.root.rotation.y = this.playerFacingYaw;
+      return;
+    }
     this.setCameraPreset('isometric');
   }
 
   public setZoom(delta: number) {
+    if (this.activeCameraPreset === 'third_person') {
+      this.thirdPersonDistance = THREE.MathUtils.clamp(
+        this.thirdPersonDistance - delta * 4.5,
+        3.1,
+        11.5
+      );
+      return;
+    }
+    if (this.activeCameraPreset === 'first_person') {
+      return;
+    }
     _vecDir.subVectors(this.camera.position, this.controls.target).normalize();
     const currentDist = this.camera.position.distanceTo(this.controls.target);
     const newDist = Math.max(7, Math.min(65, currentDist - delta * 12));
@@ -1517,6 +1910,7 @@ export class CityRenderer3D implements ISceneRenderer {
   }
 
   public pan(dx: number, dy: number) {
+    if (this.isCharacterMode()) return;
     const factor = 0.04;
     _vecRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
     _vecRight.y = 0;
@@ -1534,19 +1928,269 @@ export class CityRenderer3D implements ISceneRenderer {
   }
 
   public setCameraPreset(preset: CameraPreset) {
-    this.isTransitioningCamera = true;
-    this.cameraTarget.set(0, 2, 0);
+    const prevPreset = this.activeCameraPreset;
+    this.activeCameraPreset = preset;
+    this.lookPointerId = null;
 
-    if (preset === 'isometric') {
-      this.desiredCameraPos.set(20, 16, 22);
-    } else if (preset === 'front') {
-      this.desiredCameraPos.set(0, 4.5, 17);
-    } else if (preset === 'top') {
-      this.desiredCameraPos.set(0.1, 38, 0.1);
+    if (preset === 'third_person' || preset === 'first_person') {
+      this.controls.enabled = false;
+      this.isTransitioningCamera = false;
+      this.isHoveredOnProperty = false;
+      this.canvas.style.cursor = 'grab';
+      this.stationMarkersGroup.visible = true;
+
+      // Ajustar pitch confortavelmente ao alternar entre 1ª e 3ª pessoa
+      if (preset === 'first_person') {
+        this.playerRig.setFirstPersonHidden(true);
+        this.camera.fov = 66;
+        this.camera.updateProjectionMatrix();
+        if (prevPreset !== 'first_person') {
+          this.lookPitch = 0.0;
+        }
+      } else {
+        this.playerRig.setFirstPersonHidden(false);
+        this.camera.fov = 52;
+        this.camera.updateProjectionMatrix();
+        if (prevPreset !== 'third_person') {
+          this.lookPitch = 0.24;
+        }
+      }
+
+      this.syncNearbyInteraction();
+    } else {
+      this.controls.enabled = true;
+      this.playerRig.setFirstPersonHidden(false);
+      this.stationMarkersGroup.visible = false;
+      this.camera.fov = 48;
+      this.camera.updateProjectionMatrix();
+
+      if (this.currentNearbyInteraction !== null) {
+        this.currentNearbyInteraction = null;
+        this.callbacks.onNearbyInteractionChange?.(null);
+      }
+
+      this.isTransitioningCamera = true;
+      this.cameraTarget.set(0, 2, 0);
+
+      if (preset === 'isometric') {
+        this.desiredCameraPos.set(20, 16, 22);
+      } else if (preset === 'front') {
+        this.desiredCameraPos.set(0, 4.5, 17);
+      } else if (preset === 'top') {
+        this.desiredCameraPos.set(0.1, 38, 0.1);
+      }
+    }
+
+    this.callbacks.onCameraPresetChange?.(preset);
+  }
+
+  private syncNearbyInteraction() {
+    if (!this.isCharacterMode()) {
+      if (this.currentNearbyInteraction !== null) {
+        this.currentNearbyInteraction = null;
+        this.callbacks.onNearbyInteractionChange?.(null);
+      }
+      return;
+    }
+
+    let next: NearbyInteraction | null = null;
+
+    // Prioridade 1: Cliente aguardando na frente da fila / próximo ao balcão (ação direta sem modal!)
+    const frontCustomer = this.shopActors.getFrontCustomer();
+    if (frontCustomer) {
+      const distToCustomer = Math.hypot(
+        this.playerPos.x - frontCustomer.group.position.x,
+        this.playerPos.z - frontCustomer.group.position.z
+      );
+      const distToCounter = Math.hypot(this.playerPos.x - 4.1, this.playerPos.z - 2.0);
+      if (distToCustomer <= 2.9 || distToCounter <= 2.7) {
+        next = {
+          id: `serve_${frontCustomer.order.id}`,
+          action: 'serve_order',
+          orderId: frontCustomer.order.id,
+          label: `Atender ${frontCustomer.order.customerName}`,
+          subtitle: `${frontCustomer.order.title} · R$ ${frontCustomer.order.budget}`,
+          secondaryAction: {
+            action: 'planner',
+            label: 'Planejar Dia',
+          },
+        };
+      }
+    }
+
+    // Prioridade 2: Estações físicas do imóvel
+    if (!next) {
+      const station = findNearestInteraction(this.playerPos.x, this.playerPos.z);
+      if (
+        station &&
+        station.id === 'station_counter' &&
+        this.ordersCompletedToday > 0 &&
+        this.shopActors.getWaitingCount() === 0
+      ) {
+        next = {
+          id: 'counter_end_day',
+          action: 'end_day',
+          label: 'Encerrar Expediente',
+          subtitle: 'Fechar o caixa e avançar para o próximo dia',
+          secondaryAction: {
+            action: 'planner',
+            label: 'Planejar Dia',
+          },
+        };
+      } else {
+        next = station;
+      }
+    }
+
+    const prev = this.currentNearbyInteraction;
+    if (next?.id !== prev?.id || next?.orderId !== prev?.orderId || next?.action !== prev?.action) {
+      this.currentNearbyInteraction = next;
+      this.callbacks.onNearbyInteractionChange?.(next);
     }
   }
 
-  // --- Loop de Renderização (com Pacing em Software WebGL e Resolução Dinâmica) ---
+  // --- Atualização de Física, Movimento e Câmera em 1ª / 3ª Pessoa ---
+  private updateCharacterAndCamera(delta: number, time: number) {
+    let moveF = this.virtualMoveForward;
+    let moveR = this.virtualMoveRight;
+    let isSprinting = this.virtualSprint;
+
+    if (!this.inputBlocked) {
+      if (this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp')) moveF += 1;
+      if (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown')) moveF -= 1;
+      if (this.heldKeys.has('KeyD') || this.heldKeys.has('ArrowRight')) moveR += 1;
+      if (this.heldKeys.has('KeyA') || this.heldKeys.has('ArrowLeft')) moveR -= 1;
+      if (this.heldKeys.has('ShiftLeft') || this.heldKeys.has('ShiftRight')) isSprinting = true;
+    }
+
+    const inputLen = Math.hypot(moveF, moveR);
+    let horizontalSpeed = 0;
+
+    if (inputLen > 0.01) {
+      const normF = moveF / Math.max(1, inputLen);
+      const normR = moveR / Math.max(1, inputLen);
+      const speed = isSprinting ? SPRINT_SPEED : WALK_SPEED;
+
+      // Direção forward baseada em lookYaw (yaw=0 -> +Z, yaw=PI -> -Z)
+      const fwdX = Math.sin(this.lookYaw);
+      const fwdZ = Math.cos(this.lookYaw);
+      // Direita perpendicular (cruzamento forward x up): (-cos(yaw), sin(yaw))
+      const rightX = -Math.cos(this.lookYaw);
+      const rightZ = Math.sin(this.lookYaw);
+
+      const dirX = fwdX * normF + rightX * normR;
+      const dirZ = fwdZ * normF + rightZ * normR;
+      const stepX = dirX * speed * delta;
+      const stepZ = dirZ * speed * delta;
+
+      const resolved = resolvePlayerMovement(
+        this.playerPos.x + stepX,
+        this.playerPos.z + stepZ,
+        PLAYER_RADIUS,
+        this.colliders
+      );
+
+      const movedDist = Math.hypot(resolved.x - this.playerPos.x, resolved.z - this.playerPos.z);
+      horizontalSpeed = movedDist / Math.max(0.001, delta);
+      this.playerPos.x = resolved.x;
+      this.playerPos.z = resolved.z;
+
+      if (this.activeCameraPreset === 'third_person') {
+        const targetYaw = Math.atan2(dirX, dirZ);
+        const diff = normalizeAngleDelta(this.playerFacingYaw, targetYaw);
+        this.playerFacingYaw += diff * Math.min(1, delta * 12);
+      } else {
+        this.playerFacingYaw = this.lookYaw;
+      }
+    } else if (this.activeCameraPreset === 'first_person') {
+      this.playerFacingYaw = this.lookYaw;
+    }
+
+    // Gravidade e altura do piso (asfalto vs calçada/interior)
+    const groundY = getGroundElevationAt(this.playerPos.x, this.playerPos.z);
+    if (!this.playerIsGrounded || this.playerPos.y > groundY + 0.01) {
+      this.playerVelY -= GRAVITY * delta;
+      this.playerPos.y += this.playerVelY * delta;
+      if (this.playerPos.y <= groundY) {
+        this.playerPos.y = groundY;
+        this.playerVelY = 0;
+        this.playerIsGrounded = true;
+      }
+    } else {
+      this.playerPos.y = THREE.MathUtils.damp(this.playerPos.y, groundY, 18, delta);
+    }
+
+    // Atualizar malha do personagem
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.y = this.playerFacingYaw;
+    this.playerRig.updateAnimation(delta, horizontalSpeed, isSprinting, this.playerIsGrounded);
+
+    // Animar marcadores de estações interativas
+    for (const marker of this.stationMarkers) {
+      marker.beacon.rotation.y = time * 1.8;
+      marker.beacon.position.y = marker.baseY + Math.sin(time * 3.0) * 0.1;
+      const s = 1 + Math.sin(time * 2.5) * 0.08;
+      marker.ring.scale.set(s, s, 1);
+    }
+
+    this.syncNearbyInteraction();
+
+    // Posicionar Câmera conforme modo 1ª ou 3ª Pessoa
+    if (this.activeCameraPreset === 'first_person') {
+      if (horizontalSpeed > 0.25 && this.playerIsGrounded) {
+        this.headBobPhase += delta * (isSprinting ? 13 : 9);
+      }
+      const bobY = horizontalSpeed > 0.25 && this.playerIsGrounded ? Math.sin(this.headBobPhase) * 0.042 : 0;
+
+      const eyeY = this.playerPos.y + FIRST_PERSON_EYE_HEIGHT + bobY;
+      this.camera.position.set(this.playerPos.x, eyeY, this.playerPos.z);
+
+      const cosPitch = Math.cos(this.lookPitch);
+      _lookGoal.set(
+        this.playerPos.x + Math.sin(this.lookYaw) * cosPitch * 10,
+        eyeY + Math.sin(this.lookPitch) * 10,
+        this.playerPos.z + Math.cos(this.lookYaw) * cosPitch * 10
+      );
+      this.camera.lookAt(_lookGoal);
+    } else if (this.activeCameraPreset === 'third_person') {
+      const inside = isPositionInsideProperty(this.playerPos.x, this.playerPos.z);
+      const effectiveDist = inside ? Math.min(this.thirdPersonDistance, 3.25) : this.thirdPersonDistance;
+      const shoulderRight = inside ? 0.28 : 0.48;
+
+      const horizDist = effectiveDist * Math.cos(this.lookPitch);
+      const vertOffset = Math.max(0.55, effectiveDist * Math.sin(this.lookPitch));
+
+      // Câmera atrás do personagem (oposto de lookYaw) + leve offset sobre o ombro direito
+      const rightX = -Math.cos(this.lookYaw);
+      const rightZ = Math.sin(this.lookYaw);
+
+      let camX = this.playerPos.x - Math.sin(this.lookYaw) * horizDist + rightX * shoulderRight;
+      let camY = this.playerPos.y + 1.48 + vertOffset;
+      let camZ = this.playerPos.z - Math.cos(this.lookYaw) * horizDist + rightZ * shoulderRight;
+
+      // Evita que a câmera atravesse o teto ou paredes quando dentro da loja
+      if (inside) {
+        camX = THREE.MathUtils.clamp(camX, -PROPERTY_BOUNDS.halfW + 0.55, PROPERTY_BOUNDS.halfW - 0.55);
+        camZ = THREE.MathUtils.clamp(camZ, -PROPERTY_BOUNDS.halfD + 0.55, PROPERTY_BOUNDS.halfD + 1.8);
+        camY = THREE.MathUtils.clamp(camY, 1.35, PROPERTY_BOUNDS.height - 0.55);
+      } else {
+        camY = Math.max(0.9, camY);
+      }
+
+      _camGoal.set(camX, camY, camZ);
+      const smooth = 1 - Math.exp(-11 * delta);
+      this.camera.position.lerp(_camGoal, smooth);
+
+      _lookGoal.set(
+        this.playerPos.x + rightX * 0.25,
+        this.playerPos.y + 1.45,
+        this.playerPos.z + rightZ * 0.25
+      );
+      this.camera.lookAt(_lookGoal);
+    }
+  }
+
+  // --- Loop de Renderização ---
   public start() {
     if (this.isDisposed || this.isRunning) return;
     this.isRunning = true;
@@ -1591,7 +2235,7 @@ export class CityRenderer3D implements ISceneRenderer {
         return;
       }
     } catch {
-      // Fallback caso fenceSync não exista (WebGL1)
+      // Fallback caso fenceSync não exista
     }
     this.softwareTimerId = window.setTimeout(cb, 90);
   }
@@ -1600,7 +2244,7 @@ export class CityRenderer3D implements ISceneRenderer {
     if (this.isDisposed || !this.isRunning || this.isContextLost) return;
 
     const rawDelta = this.clock.getDelta();
-    const delta = Math.min(rawDelta, 0.1); // Evitar saltos após troca de aba
+    const delta = Math.min(rawDelta, 0.08);
     const time = this.clock.getElapsedTime();
 
     // 1. Resolução dinâmica & telemetria interna de FPS (somente GPU dedicada)
@@ -1632,41 +2276,48 @@ export class CityRenderer3D implements ISceneRenderer {
       }
     }
 
-    // 2. Transição suave de câmera
-    if (this.isTransitioningCamera) {
-      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, this.desiredCameraPos.x, 4.5, delta);
-      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, this.desiredCameraPos.y, 4.5, delta);
-      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, this.desiredCameraPos.z, 4.5, delta);
+    // 2. Câmera e Personagem (1ª/3ª Pessoa vs Overview Orbit)
+    if (this.isCharacterMode()) {
+      this.updateCharacterAndCamera(delta, time);
+    } else {
+      // Animação idle do personagem mesmo quando em visão panorâmica
+      this.playerRig.updateAnimation(delta, 0, false, true);
 
-      this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, this.cameraTarget.x, 4.5, delta);
-      this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, this.cameraTarget.y, 4.5, delta);
-      this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, this.cameraTarget.z, 4.5, delta);
+      if (this.isTransitioningCamera) {
+        this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, this.desiredCameraPos.x, 4.5, delta);
+        this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, this.desiredCameraPos.y, 4.5, delta);
+        this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, this.desiredCameraPos.z, 4.5, delta);
 
-      if (this.camera.position.distanceTo(this.desiredCameraPos) < 0.15) {
-        this.isTransitioningCamera = false;
+        this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, this.cameraTarget.x, 4.5, delta);
+        this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, this.cameraTarget.y, 4.5, delta);
+        this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, this.cameraTarget.z, 4.5, delta);
+
+        if (this.camera.position.distanceTo(this.desiredCameraPos) < 0.15) {
+          this.isTransitioningCamera = false;
+        }
       }
+      this.controls.update();
     }
-
-    this.controls.update();
 
     // 3. Faísca elétrica intermitente
     if (this.sparkLight && !this.completedActions.includes('consertar_eletricidade')) {
       this.sparkLight.intensity = Math.random() > 0.88 ? 2.5 : 0;
     }
 
-    // 4. Hover suave no imóvel + contorno luminoso
+    // 4. Hover suave no imóvel (somente nos modos overview)
+    const showHover = this.isHoveredOnProperty && !this.isCharacterMode();
     this.propertyGroup.position.y = THREE.MathUtils.damp(
       this.propertyGroup.position.y,
-      this.isHoveredOnProperty ? 0.14 : 0.0,
+      showHover ? 0.12 : 0.0,
       6,
       delta
     );
     if (this.hoverOutlineMesh) {
       const mat = this.hoverOutlineMesh.material as THREE.LineBasicMaterial;
-      mat.opacity = THREE.MathUtils.damp(mat.opacity, this.isHoveredOnProperty ? 0.9 : 0.0, 10, delta);
+      mat.opacity = THREE.MathUtils.damp(mat.opacity, showHover ? 0.9 : 0.0, 10, delta);
     }
 
-    // 4B. Partículas de celebração (reformas e evolução)
+    // 4B. Partículas de celebração
     if (this.particles.length > 0) {
       for (let i = this.particles.length - 1; i >= 0; i--) {
         const p = this.particles[i];
@@ -1687,36 +2338,42 @@ export class CityRenderer3D implements ISceneRenderer {
       }
     }
 
-    // 5. Animação dos Carros 3D
+    // 5. Animação dos Carros 3D Compostos
     for (const car of this.cars) {
       car.group.position.x += car.speed * delta;
       for (const wheel of car.wheels) {
-        wheel.rotation.x += car.speed * delta * 2.5;
+        wheel.rotation.z -= Math.abs(car.speed) * delta * 2.4;
       }
-      if (car.speed > 0 && car.group.position.x > 58) {
-        car.group.position.x = -58;
-      } else if (car.speed < 0 && car.group.position.x < -58) {
-        car.group.position.x = 58;
+      if (car.speed > 0 && car.group.position.x > 60) {
+        car.group.position.x = -60;
+      } else if (car.speed < 0 && car.group.position.x < -60) {
+        car.group.position.x = 60;
       }
     }
 
-    // 6. Animação dos Pedestres 3D
+    // 6. Animação dos Pedestres 3D Articulados
     for (const ped of this.pedestrians) {
       ped.group.position.x += ped.direction * ped.speed * delta;
-      const legSwing = Math.sin(time * 8 * ped.speed) * 0.35;
-      if (ped.legs[0]) ped.legs[0].rotation.x = legSwing;
-      if (ped.legs[1]) ped.legs[1].rotation.x = -legSwing;
+      const swing = Math.sin(time * 5.2 * ped.speed) * 0.48;
+      if (ped.legs[0]) ped.legs[0].rotation.x = swing;
+      if (ped.legs[1]) ped.legs[1].rotation.x = -swing;
+      if (ped.arms[0]) ped.arms[0].rotation.x = -swing * 0.7;
+      if (ped.arms[1]) ped.arms[1].rotation.x = swing * 0.7;
 
       if (ped.direction > 0 && ped.group.position.x > 30) {
         ped.direction = -1;
-        ped.group.rotation.y = Math.PI;
+        ped.group.rotation.y = -Math.PI / 2;
       } else if (ped.direction < 0 && ped.group.position.x < -30) {
         ped.direction = 1;
-        ped.group.rotation.y = 0;
+        ped.group.rotation.y = Math.PI / 2;
       }
     }
 
-    // 7. Renderizar frame com proteção contra falha inesperada
+    // 6B. Atualizar Clientes na Fila, Funcionários 3D e Ciclo Dia/Noite + Clima
+    this.shopActors.update(delta, time);
+    this.applyEnvironmentVisuals(delta);
+
+    // 7. Renderizar frame
     try {
       this.renderer.render(this.scene, this.camera);
     } catch (err) {
@@ -1758,11 +2415,19 @@ export class CityRenderer3D implements ISceneRenderer {
     this.isDisposed = true;
     this.stop();
 
+    this.canvas.removeEventListener('pointerdown', this.handleCharacterLookDown);
     this.canvas.removeEventListener('pointermove', this.handlePointerMove);
+    this.canvas.removeEventListener('pointerup', this.handleCharacterLookUp);
+    this.canvas.removeEventListener('pointercancel', this.handleCharacterLookUp);
+    this.canvas.removeEventListener('wheel', this.handleCharacterWheel);
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleWindowBlur);
     this.controls.removeEventListener('start', this.handleControlsStart);
     this.controls.dispose();
+    this.shopActors.dispose();
 
     disposeObject3D(this.scene, this.pool.sharedGeometrySet, this.pool.sharedMaterialSet);
     this.pool.disposeAll();
@@ -1778,20 +2443,27 @@ export class CityRenderer3D implements ISceneRenderer {
   public getMinimapData() {
     const camX = this.camera.position.x;
     const camZ = this.camera.position.z;
-    const targetX = this.controls.target.x;
-    const targetZ = this.controls.target.z;
-    const angle = Math.atan2(camX - targetX, camZ - targetZ);
+    const targetX = this.isCharacterMode() ? this.playerPos.x : this.controls.target.x;
+    const targetZ = this.isCharacterMode() ? this.playerPos.z : this.controls.target.z;
+    const angle = this.isCharacterMode() ? this.lookYaw : Math.atan2(camX - targetX, camZ - targetZ);
 
     return {
       cameraPos: { x: camX, z: camZ },
       cameraAngle: angle,
-      pedestrians: this.pedestrians.map(p => ({ x: p.group.position.x, z: p.group.position.z })),
-      cars: this.cars.map(c => ({ x: c.group.position.x, z: c.group.position.z })),
+      playerPos: { x: this.playerPos.x, z: this.playerPos.z },
+      pedestrians: this.pedestrians.map((p) => ({ x: p.group.position.x, z: p.group.position.z })),
+      cars: this.cars.map((c) => ({ x: c.group.position.x, z: c.group.position.z })),
       propertyPos: { x: 0, z: 0 },
     };
   }
 
   public panToWorld(x: number, z: number) {
+    if (this.isCharacterMode()) {
+      const resolved = resolvePlayerMovement(x, z, PLAYER_RADIUS, this.colliders);
+      this.playerPos.set(resolved.x, getGroundElevationAt(resolved.x, resolved.z), resolved.z);
+      this.playerRig.root.position.copy(this.playerPos);
+      return;
+    }
     const dx = x - this.controls.target.x;
     const dz = z - this.controls.target.z;
     this.controls.target.x += dx;
@@ -1801,3 +2473,6 @@ export class CityRenderer3D implements ISceneRenderer {
     this.controls.update();
   }
 }
+
+// Referência silenciosa para evitar aviso de variável não usada caso _upAxis seja necessário em extensões
+void _upAxis;

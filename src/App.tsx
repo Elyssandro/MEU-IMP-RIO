@@ -22,6 +22,12 @@ import {
   BusinessUpgrade,
 } from './types/game';
 import {
+  CameraPreset,
+  EnvironmentSnapshot,
+  NearbyInteraction,
+  WorldInteractionAction,
+} from './types/graphics';
+import {
   INITIAL_MONEY,
   INITIAL_REPUTATION,
   PROPERTY_STAGES,
@@ -87,6 +93,7 @@ function createInitialGameData(
     claimedObjectiveIds: [],
     businessLevel: 1,
     purchasedUpgrades: [],
+    unlockedSkills: [],
     activeOrders: generateDailyOrders(enterpriseId, 1, INITIAL_REPUTATION),
     activeEventId: null,
     ordersCompletedToday: 0,
@@ -142,6 +149,7 @@ export default function App() {
   const setActiveSlotId = useSettingsStore((s) => s.setActiveSlotId);
   const activeRenderMode = useSettingsStore((s) => s.activeRenderMode);
   const setRenderMode = useSettingsStore((s) => s.setRenderMode);
+  const reducedMotion = useSettingsStore((s) => s.reducedMotion);
 
   // Estado do Jogo Ativo
   const [gameData, setGameData] = useState<GameSaveData>(() => createInitialGameData());
@@ -172,8 +180,21 @@ export default function App() {
     }, 3400);
   }, []);
 
-  // Controle imperativo do viewport 3D/2D
+  // Controle imperativo do viewport 3D/2D e estado de câmera/interação em 1ª e 3ª pessoa
   const viewportRef = useRef<SceneViewportHandle | null>(null);
+  const [activeCameraPreset, setActiveCameraPreset] = useState<CameraPreset>('third_person');
+  const [nearbyInteraction, setNearbyInteraction] = useState<NearbyInteraction | null>(null);
+  const [environmentSnapshot, setEnvironmentSnapshot] = useState<EnvironmentSnapshot | null>(null);
+
+  const anyModalOpen =
+    showDailyPlanner ||
+    showFutureEnterprises ||
+    showCompanyUpgrades ||
+    showAnalytics ||
+    showSettings ||
+    showHelp ||
+    Boolean(selectedOrderForMinigame) ||
+    Boolean(daySummary);
 
   // Estado derivado da economia
   const activeEvent = useMemo(() => getDailyEventById(gameData.activeEventId), [gameData.activeEventId]);
@@ -230,25 +251,41 @@ export default function App() {
         return;
       }
 
-      if (gameState !== 'PLAYING' || !viewportRef.current) return;
+      if (gameState !== 'PLAYING' || !viewportRef.current || anyModalOpen) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
-      const speed = 25;
-      if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') viewportRef.current.pan(0, speed);
-      if (e.key === 's' || e.key === 'S' || e.key === 'ArrowDown') viewportRef.current.pan(0, -speed);
-      if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') viewportRef.current.pan(speed, 0);
-      if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') viewportRef.current.pan(-speed, 0);
+      const isCharCam = activeCameraPreset === 'third_person' || activeCameraPreset === 'first_person';
+
+      if (!isCharCam) {
+        const speed = 25;
+        if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') viewportRef.current.pan(0, speed);
+        if (e.key === 's' || e.key === 'S' || e.key === 'ArrowDown') viewportRef.current.pan(0, -speed);
+        if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') viewportRef.current.pan(speed, 0);
+        if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') viewportRef.current.pan(-speed, 0);
+      }
+
       if (e.key === '+' || e.key === '=') viewportRef.current.zoomIn();
       if (e.key === '-' || e.key === '_') viewportRef.current.zoomOut();
       if (e.key === 'c' || e.key === 'C') viewportRef.current.centerOnProperty();
       if (e.key === '1') viewportRef.current.setCameraPreset('isometric');
       if (e.key === '2') viewportRef.current.setCameraPreset('front');
       if (e.key === '3') viewportRef.current.setCameraPreset('top');
+      if (e.key === '4') viewportRef.current.setCameraPreset('third_person');
+      if (e.key === '5') viewportRef.current.setCameraPreset('first_person');
+      if (e.key === 'v' || e.key === 'V') {
+        const nextPreset: CameraPreset =
+          activeCameraPreset === 'third_person'
+            ? 'first_person'
+            : activeCameraPreset === 'first_person'
+            ? 'isometric'
+            : 'third_person';
+        viewportRef.current.setCameraPreset(nextPreset);
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [gameState]);
+  }, [gameState, activeCameraPreset, anyModalOpen]);
 
   /**
    * Fecha o dia aplicando parcelas de empréstimos, energia e folha salarial de forma
@@ -658,7 +695,7 @@ export default function App() {
   };
 
   // Encerrar expediente manualmente após atender 1+ pedidos no modo multi-pedidos
-  const handleEndDayNow = () => {
+  const handleEndDayNow = useCallback(() => {
     const served = gameData.ordersCompletedToday || 0;
     finalizeDayWithAction(gameData, {
       day: gameData.day,
@@ -667,7 +704,7 @@ export default function App() {
       description: 'Você encerrou as operações do dia com a loja organizada e preparou o caixa para amanhã.',
       financialChange: 0,
     });
-  };
+  }, [finalizeDayWithAction, gameData]);
 
   // Compra de Melhoria Empresarial
   const handlePurchaseUpgrade = (upgrade: BusinessUpgrade) => {
@@ -766,6 +803,57 @@ export default function App() {
     setShowDailyPlanner(true);
   }, []);
 
+  const handleWorldInteract = useCallback(
+    (action: WorldInteractionAction, orderId?: string) => {
+      sound.playClick();
+      if (action === 'serve_order') {
+        const isShopOpen =
+          gameData.currentStageId >= 5 && gameData.specializedActionsCompleted.length > 0;
+        const ordersDone = gameData.ordersCompletedToday || 0;
+        const canServeMore = ordersDone < businessBonuses.dailyOrderLimit;
+        const targetOrder =
+          (orderId ? gameData.activeOrders?.find((o) => o.id === orderId) : undefined) ??
+          gameData.activeOrders?.[0];
+
+        if (isShopOpen && canServeMore && targetOrder) {
+          setSelectedOrderForMinigame(targetOrder);
+          return;
+        }
+        if (!isShopOpen) {
+          showToast('Conclua a reforma completa e a adequação técnica para atender clientes.', 'info');
+          setShowDailyPlanner(true);
+          return;
+        }
+        if (!canServeMore) {
+          showToast('Limite diário de pedidos atingido. Encerre o expediente para abrir um novo dia.', 'info');
+          return;
+        }
+        setShowDailyPlanner(true);
+        return;
+      }
+      if (action === 'end_day') {
+        handleEndDayNow();
+        return;
+      }
+      if (action === 'planner') {
+        setShowDailyPlanner(true);
+      } else if (action === 'upgrades') {
+        setShowCompanyUpgrades(true);
+      } else if (action === 'analytics') {
+        setShowAnalytics(true);
+      }
+    },
+    [
+      businessBonuses.dailyOrderLimit,
+      gameData.activeOrders,
+      gameData.currentStageId,
+      gameData.ordersCompletedToday,
+      gameData.specializedActionsCompleted.length,
+      handleEndDayNow,
+      showToast,
+    ]
+  );
+
   const rendererSyncState = useMemo(
     () => ({
       completedActions: gameData.completedActions,
@@ -777,6 +865,10 @@ export default function App() {
       businessLevel: gameData.businessLevel,
       purchasedUpgrades: gameData.purchasedUpgrades,
       reputation: gameData.reputation,
+      activeOrders: gameData.activeOrders,
+      ordersCompletedToday: gameData.ordersCompletedToday ?? 0,
+      dailyOrderLimit: businessBonuses.dailyOrderLimit,
+      reducedMotion,
     }),
     [
       gameData.completedActions,
@@ -788,6 +880,10 @@ export default function App() {
       gameData.businessLevel,
       gameData.purchasedUpgrades,
       gameData.reputation,
+      gameData.activeOrders,
+      gameData.ordersCompletedToday,
+      businessBonuses.dailyOrderLimit,
+      reducedMotion,
     ]
   );
 
@@ -841,6 +937,14 @@ export default function App() {
               onZoomOut={() => viewportRef.current?.zoomOut()}
               onCenterCamera={() => viewportRef.current?.centerOnProperty()}
               onSetCameraPreset={(preset) => viewportRef.current?.setCameraPreset(preset)}
+              activeCameraPreset={activeCameraPreset}
+              nearbyInteraction={nearbyInteraction}
+              environmentSnapshot={environmentSnapshot}
+              onWorldInteract={handleWorldInteract}
+              onVirtualMove={(forward, right, sprint) =>
+                viewportRef.current?.setVirtualMoveInput(forward, right, sprint)
+              }
+              onTriggerJump={() => viewportRef.current?.triggerJump()}
               activeRenderMode={activeRenderMode}
               soundEnabled={soundEnabled}
               onToggleSound={handleToggleSound}
@@ -867,7 +971,13 @@ export default function App() {
             <ErrorBoundary scope="viewport" onSwitchTo2D={() => setRenderMode('2d')}>
               <SceneViewport
                 syncState={rendererSyncState}
+                initialCameraPreset="third_person"
+                inputBlocked={anyModalOpen}
                 onPropertyClick={handlePropertyClick}
+                onCameraPresetChange={setActiveCameraPreset}
+                onNearbyInteractionChange={setNearbyInteraction}
+                onWorldInteract={handleWorldInteract}
+                onEnvironmentChange={setEnvironmentSnapshot}
                 viewportRef={viewportRef}
               />
             </ErrorBoundary>

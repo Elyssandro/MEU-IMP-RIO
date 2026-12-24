@@ -32,8 +32,8 @@ export const HelpModal: React.FC<HelpModalProps> = ({ onClose }) => {
           <div className="flex items-start gap-3 p-3 bg-slate-950 rounded-xl border border-slate-800">
             <MousePointer className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
             <div>
-              <strong className="text-white block mb-0.5">Câmera 3D & Atalhos</strong>
-              Botão esquerdo gira a câmera, botão direito (ou <kbd className="px-1 bg-slate-800 rounded">WASD</kbd>) move o mapa e Scroll dá zoom. Use <kbd className="px-1 bg-slate-800 rounded">1</kbd>, <kbd className="px-1 bg-slate-800 rounded">2</kbd>, <kbd className="px-1 bg-slate-800 rounded">3</kbd> para alternar ângulos e <kbd className="px-1 bg-slate-800 rounded">C</kbd> para centralizar.
+              <strong className="text-white block mb-0.5">Personagem em 1ª e 3ª Pessoa + Câmeras 3D</strong>
+              Caminhe pelo bairro e entre no seu próprio imóvel usando <kbd className="px-1 bg-slate-800 rounded">WASD</kbd> ou setas, corra com <kbd className="px-1 bg-slate-800 rounded">Shift</kbd>, pule com <kbd className="px-1 bg-slate-800 rounded">Espaço</kbd> e olhe ao redor arrastando a tela. Aproxime-se do Balcão, da Bancada de Melhorias ou da Mesa de Gestão e pressione <kbd className="px-1 bg-slate-800 rounded">E</kbd> para interagir. Use <kbd className="px-1 bg-slate-800 rounded">V</kbd> (ou teclas <kbd className="px-1 bg-slate-800 rounded">1</kbd>–<kbd className="px-1 bg-slate-800 rounded">5</kbd>) para alternar entre 3ª Pessoa, 1ª Pessoa e câmeras panorâmicas, e <kbd className="px-1 bg-slate-800 rounded">C</kbd> para reposicionar.
             </div>
           </div>
 

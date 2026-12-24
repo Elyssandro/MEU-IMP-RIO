@@ -3,13 +3,46 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { EnterpriseId, PropertyStageId, RestorationActionId } from './game';
+import { CustomerOrder, EnterpriseId, PropertyStageId, RestorationActionId } from './game';
 
 export type GraphicsQuality = 'auto' | 'low' | 'medium' | 'high';
 export type ConcreteGraphicsQuality = 'low' | 'medium' | 'high';
 export type RenderMode = 'auto' | '3d' | '2d';
 export type ResolvedRenderMode = '3d' | '2d';
-export type CameraPreset = 'isometric' | 'front' | 'top';
+export type CameraPreset = 'isometric' | 'front' | 'top' | 'third_person' | 'first_person';
+
+export type WeatherType = 'clear' | 'breeze' | 'rain';
+export type DayPhase = 'dawn' | 'morning' | 'midday' | 'sunset' | 'night';
+
+export interface EnvironmentSnapshot {
+  timeOfDay: number; // 0..24
+  formattedTime: string; // e.g. "09:45"
+  phase: DayPhase;
+  phaseLabel: string;
+  weather: WeatherType;
+  weatherLabel: string;
+  waitingCustomersCount: number;
+  hiredEmployeesCount: number;
+}
+
+export type WorldInteractionAction =
+  | 'planner'
+  | 'upgrades'
+  | 'analytics'
+  | 'serve_order'
+  | 'end_day';
+
+export interface NearbyInteraction {
+  id: string;
+  action: WorldInteractionAction;
+  label: string;
+  subtitle: string;
+  orderId?: string;
+  secondaryAction?: {
+    action: WorldInteractionAction;
+    label: string;
+  };
+}
 
 export type GraphicsRuntimeStatus =
   | 'loading'
@@ -51,6 +84,10 @@ export interface RendererSyncState {
   businessLevel?: 1 | 2 | 3 | 4 | 5;
   purchasedUpgrades?: string[];
   reputation?: number;
+  activeOrders?: CustomerOrder[];
+  ordersCompletedToday?: number;
+  dailyOrderLimit?: number;
+  reducedMotion?: boolean;
 }
 
 export interface SceneRendererCallbacks {
@@ -59,11 +96,16 @@ export interface SceneRendererCallbacks {
   onContextRestored?: () => void;
   onPerformanceSample?: (fps: number, resolutionScale: number) => void;
   onFatalError?: (error: Error) => void;
+  onCameraPresetChange?: (preset: CameraPreset) => void;
+  onNearbyInteractionChange?: (interaction: NearbyInteraction | null) => void;
+  onWorldInteract?: (action: WorldInteractionAction, orderId?: string) => void;
+  onEnvironmentChange?: (snapshot: EnvironmentSnapshot) => void;
 }
 
 export interface MinimapEntityData {
   cameraPos: { x: number; z: number };
   cameraAngle: number;
+  playerPos?: { x: number; z: number };
   pedestrians: Array<{ x: number; z: number }>;
   cars: Array<{ x: number; z: number }>;
   propertyPos: { x: number; z: number };
@@ -82,7 +124,12 @@ export interface ISceneRenderer {
   pan(dx: number, dy: number): void;
   handleClick(screenX: number, screenY: number): void;
   setCameraPreset(preset: CameraPreset): void;
+  getCameraPreset?(): CameraPreset;
   setQuality(quality: ConcreteGraphicsQuality, dynamicResolution: boolean): void;
   getMinimapData(): MinimapEntityData;
   panToWorld?(x: number, z: number): void;
+  setVirtualMoveInput?(forward: number, right: number, sprint?: boolean): void;
+  triggerJump?(): void;
+  triggerInteract?(): void;
+  setInputBlocked?(blocked: boolean): void;
 }

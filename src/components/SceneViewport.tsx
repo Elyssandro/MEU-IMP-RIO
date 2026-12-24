@@ -7,10 +7,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Layers, Loader2, RefreshCw } from 'lucide-react';
 import {
   CameraPreset,
+  EnvironmentSnapshot,
   ISceneRenderer,
   MinimapEntityData,
+  NearbyInteraction,
   RendererSyncState,
   ResolvedRenderMode,
+  WorldInteractionAction,
 } from '../types/graphics';
 import {
   resolveEffectiveQuality,
@@ -26,28 +29,53 @@ export interface SceneViewportHandle {
   centerOnProperty: () => void;
   pan: (dx: number, dy: number) => void;
   setCameraPreset: (preset: CameraPreset) => void;
+  getCameraPreset: () => CameraPreset;
   getMinimapData: () => MinimapEntityData | null;
   panToWorld: (x: number, z: number) => void;
+  setVirtualMoveInput: (forward: number, right: number, sprint?: boolean) => void;
+  triggerJump: () => void;
+  triggerInteract: () => void;
 }
 
 interface SceneViewportProps {
   syncState: RendererSyncState;
+  initialCameraPreset?: CameraPreset;
+  inputBlocked?: boolean;
   onPropertyClick: () => void;
+  onCameraPresetChange?: (preset: CameraPreset) => void;
+  onNearbyInteractionChange?: (interaction: NearbyInteraction | null) => void;
+  onWorldInteract?: (action: WorldInteractionAction, orderId?: string) => void;
+  onEnvironmentChange?: (snapshot: EnvironmentSnapshot) => void;
   viewportRef: React.MutableRefObject<SceneViewportHandle | null>;
 }
 
 export const SceneViewport: React.FC<SceneViewportProps> = ({
   syncState,
+  initialCameraPreset = 'third_person',
+  inputBlocked = false,
   onPropertyClick,
+  onCameraPresetChange,
+  onNearbyInteractionChange,
+  onWorldInteract,
+  onEnvironmentChange,
   viewportRef,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<ISceneRenderer | null>(null);
   const syncStateRef = useRef<RendererSyncState>(syncState);
   const onPropertyClickRef = useRef(onPropertyClick);
+  const onCameraPresetChangeRef = useRef(onCameraPresetChange);
+  const onNearbyInteractionChangeRef = useRef(onNearbyInteractionChange);
+  const onWorldInteractRef = useRef(onWorldInteract);
+  const onEnvironmentChangeRef = useRef(onEnvironmentChange);
+  const initialPresetRef = useRef(initialCameraPreset);
 
   syncStateRef.current = syncState;
   onPropertyClickRef.current = onPropertyClick;
+  onCameraPresetChangeRef.current = onCameraPresetChange;
+  onNearbyInteractionChangeRef.current = onNearbyInteractionChange;
+  onWorldInteractRef.current = onWorldInteract;
+  onEnvironmentChangeRef.current = onEnvironmentChange;
 
   const renderMode = useSettingsStore((s) => s.renderMode);
   const quality = useSettingsStore((s) => s.quality);
@@ -66,7 +94,6 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
     ? '2d'
     : resolveRenderMode(renderMode, capabilities);
 
-  // Reiniciar fallback forçado caso o usuário altere explicitamente o modo nas configurações
   useEffect(() => {
     if (renderMode !== 'auto') {
       setForcedFallback2D(false);
@@ -81,13 +108,23 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
       centerOnProperty: () => rendererRef.current?.centerOnProperty(),
       pan: (dx, dy) => rendererRef.current?.pan(dx, dy),
       setCameraPreset: (preset) => rendererRef.current?.setCameraPreset(preset),
+      getCameraPreset: () => rendererRef.current?.getCameraPreset?.() ?? 'isometric',
       getMinimapData: () => rendererRef.current?.getMinimapData() || null,
       panToWorld: (x, z) => rendererRef.current?.panToWorld?.(x, z),
+      setVirtualMoveInput: (forward, right, sprint) =>
+        rendererRef.current?.setVirtualMoveInput?.(forward, right, sprint),
+      triggerJump: () => rendererRef.current?.triggerJump?.(),
+      triggerInteract: () => rendererRef.current?.triggerInteract?.(),
     };
     return () => {
       viewportRef.current = null;
     };
   }, [viewportRef]);
+
+  // Bloquear entrada de personagem quando um modal estiver aberto
+  useEffect(() => {
+    rendererRef.current?.setInputBlocked?.(inputBlocked);
+  }, [inputBlocked]);
 
   // Inicializar e gerenciar ciclo de vida do motor 3D ou 2D fallback em canvas dedicado
   useEffect(() => {
@@ -127,7 +164,7 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
         } else if (activePointers.size === 2) {
           const pts = Array.from(activePointers.values());
           lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-          totalDrag = 999; // Cancelar detecção de clique simples durante pinça
+          totalDrag = 999;
         }
       };
 
@@ -210,6 +247,8 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
         rendererRef.current = renderer2d;
         cleanupPointers = attachPointerInteractions(canvas2d, renderer2d);
 
+        onCameraPresetChangeRef.current?.('isometric');
+        onNearbyInteractionChangeRef.current?.(null);
         setRuntimeState(reason ? 'fallback_2d' : 'ready', '2d', reason ?? null);
       } catch (err) {
         console.warn('Falha ao inicializar fallback 2D:', err);
@@ -230,6 +269,18 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
             capabilities,
             callbacks: {
               onPropertyClick: () => onPropertyClickRef.current(),
+              onCameraPresetChange: (preset) => {
+                if (!cancelled) onCameraPresetChangeRef.current?.(preset);
+              },
+              onNearbyInteractionChange: (interaction) => {
+                if (!cancelled) onNearbyInteractionChangeRef.current?.(interaction);
+              },
+              onWorldInteract: (action, orderId) => {
+                if (!cancelled) onWorldInteractRef.current?.(action, orderId);
+              },
+              onEnvironmentChange: (snapshot) => {
+                if (!cancelled) onEnvironmentChangeRef.current?.(snapshot);
+              },
               onContextLost: () => {
                 if (!cancelled) {
                   setRuntimeState(
@@ -258,6 +309,8 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
           });
 
           renderer3d.syncGameState(syncStateRef.current);
+          renderer3d.setCameraPreset(initialPresetRef.current);
+          renderer3d.setInputBlocked(inputBlocked);
           renderer3d.resize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
           renderer3d.start();
 
@@ -319,10 +372,8 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
 
   return (
     <div className="relative w-full h-full bg-slate-950 overflow-hidden">
-      {/* Container isolado para o canvas (3D ou 2D) */}
       <div ref={mountRef} className="w-full h-full" />
 
-      {/* Indicador de carregamento gráfico */}
       {runtimeStatus === 'loading' && (
         <div
           role="status"
@@ -336,14 +387,13 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
                 Carregando cenário {targetMode === '3d' ? '3D' : '2D'}
               </p>
               <p className="text-xs text-slate-400 mt-0.5">
-                Preparando iluminação, materiais e a cidade...
+                Preparando iluminação, personagem e a cidade...
               </p>
             </div>
           </div>
         </div>
       )}
 
-      {/* Aviso não-bloqueante de perda de contexto WebGL */}
       {runtimeStatus === 'context_lost' && (
         <div
           role="alert"
