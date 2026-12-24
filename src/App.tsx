@@ -23,7 +23,10 @@ import {
   EntrepreneurSkill,
   StaffCandidate,
   BranchDefinition,
+  BranchOperationFocus,
   CampaignChapter,
+  FranchiseRoyaltyPolicy,
+  FranchiseTerritoryDefinition,
   PricingStrategy,
   ShopCustomization,
   SupplyPack,
@@ -55,9 +58,13 @@ import {
   rollDailyEvent,
 } from './game/economy';
 import {
+  BRANCH_FOCUS_OPTIONS,
   computeMarketShare,
+  computeStorefrontAttraction,
+  FRANCHISE_ROYALTY_POLICIES,
   getBranchUpgradeCost,
   getClaimableCampaignChapters,
+  getFranchiseSupportUpgradeCost,
   PRICING_STRATEGIES,
 } from './game/expansion';
 import { addMoney, clampNonNegativeMoney, formatBRL, subtractMoney } from './game/money';
@@ -87,7 +94,7 @@ import { CompanyUpgradesModal } from './components/CompanyUpgradesModal';
 import { AnalyticsModal } from './components/AnalyticsModal';
 import { EntrepreneurSkillsModal } from './components/EntrepreneurSkillsModal';
 import { StaffManagementModal } from './components/StaffManagementModal';
-import { ShopOrganizerModal } from './components/ShopOrganizerModal';
+import { ShopOrganizerModal, ShopOrganizerTab } from './components/ShopOrganizerModal';
 import { ExpansionModal } from './components/ExpansionModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { Toaster, toast as sonnerToast } from 'sonner';
@@ -207,6 +214,7 @@ export default function App() {
   const [showEntrepreneurSkills, setShowEntrepreneurSkills] = useState(false);
   const [showStaffManagement, setShowStaffManagement] = useState(false);
   const [showShopOrganizer, setShowShopOrganizer] = useState(false);
+  const [shopOrganizerInitialTab, setShopOrganizerInitialTab] = useState<ShopOrganizerTab>('layout');
   const [showExpansion, setShowExpansion] = useState(false);
   const [autoServeByStaff, setAutoServeByStaff] = useState(true);
   const [showAnalytics, setShowAnalytics] = useState(false);
@@ -258,7 +266,9 @@ export default function App() {
         gameData.unlockedSkills,
         gameData.hiredStaff,
         gameData.pricingStrategy,
-        marketShare.demandBonusFromDominance
+        marketShare.demandBonusFromDominance,
+        gameData.shopCustomization,
+        gameData.ownedFranchises
       ),
     [
       gameData.businessLevel,
@@ -267,6 +277,8 @@ export default function App() {
       gameData.hiredStaff,
       gameData.pricingStrategy,
       marketShare.demandBonusFromDominance,
+      gameData.shopCustomization,
+      gameData.ownedFranchises,
     ]
   );
   const claimableObjectivesCount = useMemo(() => getClaimableObjectives(gameData).length, [gameData]);
@@ -342,6 +354,7 @@ export default function App() {
       }
       if (e.key === 'o' || e.key === 'O') {
         sound.playClick();
+        setShopOrganizerInitialTab('layout');
         setShowShopOrganizer(true);
         return;
       }
@@ -470,7 +483,9 @@ export default function App() {
         loaded.unlockedSkills,
         loaded.hiredStaff,
         loaded.pricingStrategy,
-        loadedMarket.demandBonusFromDominance
+        loadedMarket.demandBonusFromDominance,
+        loaded.shopCustomization,
+        loaded.ownedFranchises
       );
       const needsQueueTopUp =
         (loaded.ordersCompletedToday || 0) === 0 &&
@@ -488,7 +503,8 @@ export default function App() {
               loaded.unlockedSkills,
               loaded.hiredStaff,
               loaded.pricingStrategy,
-              loadedMarket.demandBonusFromDominance
+              loadedMarket.demandBonusFromDominance,
+              loaded.shopCustomization
             ),
           }
         : loaded;
@@ -1025,7 +1041,9 @@ export default function App() {
       nextSkills,
       gameData.hiredStaff,
       gameData.pricingStrategy,
-      marketShare.demandBonusFromDominance
+      marketShare.demandBonusFromDominance,
+      gameData.shopCustomization,
+      gameData.ownedFranchises
     );
     const remainingSlots = Math.max(0, nextBonuses.dailyOrderLimit - (gameData.ordersCompletedToday || 0));
     let nextActiveOrders = gameData.activeOrders;
@@ -1040,7 +1058,8 @@ export default function App() {
         nextSkills,
         gameData.hiredStaff,
         gameData.pricingStrategy,
-        marketShare.demandBonusFromDominance
+        marketShare.demandBonusFromDominance,
+        gameData.shopCustomization
       );
       nextActiveOrders = [...(gameData.activeOrders || []), ...generated.slice(0, extraNeeded)];
     }
@@ -1075,7 +1094,9 @@ export default function App() {
       gameData.unlockedSkills,
       nextHired,
       gameData.pricingStrategy,
-      marketShare.demandBonusFromDominance
+      marketShare.demandBonusFromDominance,
+      gameData.shopCustomization,
+      gameData.ownedFranchises
     );
     const remainingSlots = Math.max(0, nextBonuses.dailyOrderLimit - (gameData.ordersCompletedToday || 0));
     let nextActiveOrders = gameData.activeOrders;
@@ -1090,7 +1111,8 @@ export default function App() {
         gameData.unlockedSkills,
         nextHired,
         gameData.pricingStrategy,
-        marketShare.demandBonusFromDominance
+        marketShare.demandBonusFromDominance,
+        gameData.shopCustomization
       );
       nextActiveOrders = [...(gameData.activeOrders || []), ...generated.slice(0, extraNeeded)];
     }
@@ -1147,14 +1169,37 @@ export default function App() {
     }
   };
 
-  // Atualizar customização visual 3D da loja (cores, piso, iluminação)
+  // Atualizar customização visual 3D da loja (fachada, letreiro, vitrine, cores, piso e iluminação)
   const handleUpdateShopCustomization = (nextCustomization: ShopCustomization) => {
-    const updatedData: GameSaveData = {
+    const nextBase: GameSaveData = {
       ...gameData,
       shopCustomization: nextCustomization,
     };
-    persistProgress(updatedData);
-    showToast('Visual 3D da loja atualizado em tempo real!', 'success');
+    const nextMarket = computeMarketShare(nextBase);
+    let nextActiveOrders = gameData.activeOrders;
+    if ((gameData.ordersCompletedToday || 0) === 0) {
+      nextActiveOrders = generateDailyOrders(
+        gameData.chosenEnterpriseId,
+        gameData.businessLevel || 1,
+        gameData.reputation ?? 50,
+        gameData.purchasedUpgrades,
+        activeEvent,
+        gameData.unlockedSkills,
+        gameData.hiredStaff,
+        gameData.pricingStrategy,
+        nextMarket.demandBonusFromDominance,
+        nextCustomization
+      );
+    }
+    const attraction = computeStorefrontAttraction(nextCustomization);
+    persistProgress({
+      ...nextBase,
+      activeOrders: nextActiveOrders,
+    });
+    showToast(
+      `Fachada e loja 3D atualizadas! Atração principal: ${attraction.dominantProfiles[0]} · ${attraction.dominantProfiles[1]}.`,
+      'success'
+    );
   };
 
   // Inaugurar nova filial comercial no bairro
@@ -1177,7 +1222,10 @@ export default function App() {
       ...gameData,
       money: newMoney,
       reputation: newRep,
-      ownedBranches: [...owned, { id: branch.id, tier: 1, openedOnDay: gameData.day }],
+      ownedBranches: [
+        ...owned,
+        { id: branch.id, tier: 1, openedOnDay: gameData.day, operationFocus: 'padrao' },
+      ],
       stats: {
         ...gameData.stats,
         totalSpentOnUpgrades: addMoney(gameData.stats.totalSpentOnUpgrades || 0, branch.openCost),
@@ -1213,6 +1261,107 @@ export default function App() {
     showToast(`Filial "${branch.name}" elevada ao Porte ${nextTier}/3! (+2 Rep)`, 'success');
   };
 
+  // Ajustar estratégia operacional de uma filial (Equilibrada / Alta Margem / Domínio Local)
+  const handleSetBranchFocus = (branchId: string, focus: BranchOperationFocus) => {
+    const owned = gameData.ownedBranches ?? [];
+    if (!owned.some((b) => b.id === branchId)) return;
+    const updatedData: GameSaveData = {
+      ...gameData,
+      ownedBranches: owned.map((b) => (b.id === branchId ? { ...b, operationFocus: focus } : b)),
+    };
+    persistProgress(updatedData);
+    showToast(`Diretriz da filial alterada para "${BRANCH_FOCUS_OPTIONS[focus].label}".`, 'info');
+  };
+
+  // Licenciar novo território de franquia na cidade
+  const handleOpenFranchise = (franchise: FranchiseTerritoryDefinition) => {
+    const ownedBranches = gameData.ownedBranches ?? [];
+    const ownedFranchises = gameData.ownedFranchises ?? [];
+    if (ownedFranchises.some((f) => f.id === franchise.id)) return;
+    if (
+      (gameData.businessLevel || 1) < franchise.minBusinessLevel ||
+      ownedBranches.length < franchise.minOwnedBranches
+    ) {
+      return;
+    }
+    if (gameData.money < franchise.licenseCost) return;
+
+    sound.playStageUpgrade();
+    const newMoney = clampNonNegativeMoney(subtractMoney(gameData.money, franchise.licenseCost));
+    const newRep = Math.min(100, (gameData.reputation ?? 50) + 5);
+    const updatedData: GameSaveData = {
+      ...gameData,
+      money: newMoney,
+      reputation: newRep,
+      ownedFranchises: [
+        ...ownedFranchises,
+        {
+          id: franchise.id,
+          openedOnDay: gameData.day,
+          royaltyPolicy: 'padrao',
+          supportLevel: 1,
+        },
+      ],
+      stats: {
+        ...gameData.stats,
+        totalSpentOnUpgrades: addMoney(gameData.stats.totalSpentOnUpgrades || 0, franchise.licenseCost),
+      },
+    };
+    persistProgress(updatedData);
+    showToast(
+      `Franquia "${franchise.name}" licenciada! Royalties diários ativos (+5 Rep).`,
+      'success'
+    );
+  };
+
+  // Ampliar suporte ao franqueado (Nível 1 -> 2 -> 3)
+  const handleUpgradeFranchiseSupport = (franchise: FranchiseTerritoryDefinition) => {
+    const ownedFranchises = gameData.ownedFranchises ?? [];
+    const current = ownedFranchises.find((f) => f.id === franchise.id);
+    if (!current || current.supportLevel >= 3) return;
+    const cost = getFranchiseSupportUpgradeCost(franchise, current.supportLevel);
+    if (gameData.money < cost) return;
+
+    sound.playStageUpgrade();
+    const nextSupport = (current.supportLevel + 1) as 1 | 2 | 3;
+    const newMoney = clampNonNegativeMoney(subtractMoney(gameData.money, cost));
+    const newRep = Math.min(100, (gameData.reputation ?? 50) + 2);
+    const updatedData: GameSaveData = {
+      ...gameData,
+      money: newMoney,
+      reputation: newRep,
+      ownedFranchises: ownedFranchises.map((f) =>
+        f.id === franchise.id ? { ...f, supportLevel: nextSupport } : f
+      ),
+      stats: {
+        ...gameData.stats,
+        totalSpentOnUpgrades: addMoney(gameData.stats.totalSpentOnUpgrades || 0, cost),
+      },
+    };
+    persistProgress(updatedData);
+    showToast(
+      `Suporte da franquia "${franchise.name}" elevado ao Nível ${nextSupport}/3! (+2 Rep)`,
+      'success'
+    );
+  };
+
+  // Alterar política de royalties de uma franquia na cidade
+  const handleSetFranchisePolicy = (franchiseId: string, policy: FranchiseRoyaltyPolicy) => {
+    const ownedFranchises = gameData.ownedFranchises ?? [];
+    if (!ownedFranchises.some((f) => f.id === franchiseId)) return;
+    const updatedData: GameSaveData = {
+      ...gameData,
+      ownedFranchises: ownedFranchises.map((f) =>
+        f.id === franchiseId ? { ...f, royaltyPolicy: policy } : f
+      ),
+    };
+    persistProgress(updatedData);
+    showToast(
+      `Contrato de royalties ajustado para "${FRANCHISE_ROYALTY_POLICIES[policy].label}".`,
+      'info'
+    );
+  };
+
   // Alterar estratégia de precificação dinâmica
   const handleChangePricing = (strategy: PricingStrategy) => {
     if ((gameData.pricingStrategy ?? 'equilibrado') === strategy) return;
@@ -1232,7 +1381,8 @@ export default function App() {
         gameData.unlockedSkills,
         gameData.hiredStaff,
         strategy,
-        nextMarket.demandBonusFromDominance
+        nextMarket.demandBonusFromDominance,
+        gameData.shopCustomization
       );
     }
     persistProgress({
@@ -1300,7 +1450,8 @@ export default function App() {
       gameData.unlockedSkills,
       gameData.hiredStaff,
       gameData.pricingStrategy,
-      marketShare.demandBonusFromDominance
+      marketShare.demandBonusFromDominance,
+      gameData.shopCustomization
     );
 
     const updated: GameSaveData = {
@@ -1409,7 +1560,8 @@ export default function App() {
       staffSpeedMultiplier: Number((1 + businessBonuses.staffServiceSpeedBonusRatio).toFixed(2)),
       shopCustomization: gameData.shopCustomization,
       shopLayoutSlots: gameData.shopLayoutSlots,
-      ownedBranchesCount: gameData.ownedBranches?.length ?? 0,
+      ownedBranchesCount:
+        (gameData.ownedBranches?.length ?? 0) + (gameData.ownedFranchises?.length ?? 0),
     }),
     [
       gameData.completedActions,
@@ -1427,6 +1579,7 @@ export default function App() {
       gameData.shopCustomization,
       gameData.shopLayoutSlots,
       gameData.ownedBranches?.length,
+      gameData.ownedFranchises?.length,
       businessBonuses.dailyOrderLimit,
       businessBonuses.staffServiceSpeedBonusRatio,
       reducedMotion,
@@ -1484,7 +1637,10 @@ export default function App() {
               onOpenUpgrades={() => setShowCompanyUpgrades(true)}
               onOpenSkills={() => setShowEntrepreneurSkills(true)}
               onOpenStaff={() => setShowStaffManagement(true)}
-              onOpenShopOrganizer={() => setShowShopOrganizer(true)}
+              onOpenShopOrganizer={() => {
+                setShopOrganizerInitialTab('storefront');
+                setShowShopOrganizer(true);
+              }}
               onOpenExpansion={() => setShowExpansion(true)}
               onStartTutorial={() => startInteractiveTutorial()}
               onOpenAnalytics={() => setShowAnalytics(true)}
@@ -1623,6 +1779,7 @@ export default function App() {
             {showShopOrganizer && (
               <ShopOrganizerModal
                 gameData={gameData}
+                initialTab={shopOrganizerInitialTab}
                 onClose={() => setShowShopOrganizer(false)}
                 onReorderZones={handleReorderShopZones}
                 onReorderOrders={handleReorderActiveOrders}
@@ -1638,6 +1795,19 @@ export default function App() {
                 onClose={() => setShowExpansion(false)}
                 onOpenBranch={handleOpenBranch}
                 onUpgradeBranch={handleUpgradeBranch}
+                onSetBranchFocus={handleSetBranchFocus}
+                onOpenFranchise={handleOpenFranchise}
+                onUpgradeFranchiseSupport={handleUpgradeFranchiseSupport}
+                onSetFranchisePolicy={handleSetFranchisePolicy}
+                onLocateInCity={(x, z) => {
+                  setShowExpansion(false);
+                  viewportRef.current?.panToWorld(x, z);
+                }}
+                onOpenStorefrontStudio={() => {
+                  setShowExpansion(false);
+                  setShopOrganizerInitialTab('storefront');
+                  setShowShopOrganizer(true);
+                }}
                 onChangePricing={handleChangePricing}
                 onBuySupplies={handleBuySupplies}
                 onClaimCampaignChapter={handleClaimCampaignChapter}

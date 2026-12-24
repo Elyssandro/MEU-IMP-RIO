@@ -362,11 +362,11 @@ export const HUD: React.FC<HUDProps> = ({
                   sound.playClick();
                   onOpenShopOrganizer();
                 }}
-                title="Organizar Setores, Cores e Iluminação 3D da Loja (O)"
+                title="Customizar Fachada, Letreiros, Vitrines, Cores e Layout 3D (O)"
                 className="hidden sm:flex items-center gap-1.5 px-2.5 py-2 text-xs font-bold text-teal-200 bg-slate-900 hover:bg-slate-800 border border-teal-700/50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LayoutGrid className="w-4 h-4 text-teal-400" />
-                <span className="hidden xl:inline">Organizar</span>
+                <span className="hidden xl:inline">Fachada 3D</span>
               </button>
             )}
 
@@ -377,12 +377,15 @@ export const HUD: React.FC<HUDProps> = ({
                   sound.playClick();
                   onOpenExpansion();
                 }}
-                title="Filiais, Concorrência, Preços, Estoque & Campanha (X)"
+                title="Rede de Filiais & Franquias na Cidade, Concorrência, Estoque & Campanha (X)"
                 className="relative hidden sm:flex items-center gap-1.5 px-2.5 py-2 text-xs font-bold text-amber-200 bg-amber-950/50 hover:bg-amber-900/60 border border-amber-600/50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Building2 className="w-4 h-4 text-amber-400" />
                 <span className="hidden lg:inline">
-                  Expansão{(gameData.ownedBranches?.length || 0) > 0 ? ` (${gameData.ownedBranches!.length})` : ''}
+                  Expansão
+                  {(gameData.ownedBranches?.length || 0) + (gameData.ownedFranchises?.length || 0) > 0
+                    ? ` (${(gameData.ownedBranches?.length || 0) + (gameData.ownedFranchises?.length || 0)})`
+                    : ''}
                 </span>
                 {claimableCampaignCount > 0 && (
                   <span

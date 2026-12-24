@@ -273,4 +273,165 @@ describe('Expansão de Filiais, Concorrência, Precificação, Estoque e Campanh
     expect(validatedModern!.shopCustomization?.wallColor).toBe('ardosia');
     expect(validatedModern!.shopCustomization?.lightingMood).toBe('quente');
   });
+
+  it('calcula estratégias de filiais, royalties de franquias na cidade e credita no fechamento diário', async () => {
+    const {
+      FRANCHISE_CATALOG,
+      computeTotalDailyCityFranchiseRoyalties,
+      getFranchiseDailyRoyalty,
+      getFranchiseSupportUpgradeCost,
+    } = await import('../game/expansion');
+
+    const branchA = BRANCH_CATALOG[0];
+    expect(getBranchDailyProfit(branchA, 2, 'foco_lucro')).toBeGreaterThan(
+      getBranchDailyProfit(branchA, 2, 'padrao')
+    );
+    expect(getBranchDailyProfit(branchA, 2, 'foco_mercado')).toBeLessThan(
+      getBranchDailyProfit(branchA, 2, 'padrao')
+    );
+
+    const franchiseA = FRANCHISE_CATALOG[0];
+    const expRoyalty = getFranchiseDailyRoyalty(franchiseA, {
+      royaltyPolicy: 'expansao',
+      supportLevel: 1,
+    });
+    const stdRoyalty = getFranchiseDailyRoyalty(franchiseA, {
+      royaltyPolicy: 'padrao',
+      supportLevel: 1,
+    });
+    const premRoyalty = getFranchiseDailyRoyalty(franchiseA, {
+      royaltyPolicy: 'maximo',
+      supportLevel: 1,
+    });
+    const support3Royalty = getFranchiseDailyRoyalty(franchiseA, {
+      royaltyPolicy: 'padrao',
+      supportLevel: 3,
+    });
+
+    expect(premRoyalty).toBeGreaterThan(stdRoyalty);
+    expect(stdRoyalty).toBeGreaterThan(expRoyalty);
+    expect(support3Royalty).toBeGreaterThan(stdRoyalty);
+    expect(getFranchiseSupportUpgradeCost(franchiseA, 2)).toBeGreaterThan(
+      getFranchiseSupportUpgradeCost(franchiseA, 1)
+    );
+
+    const ownedFranchises = [
+      {
+        id: franchiseA.id,
+        openedOnDay: 8,
+        royaltyPolicy: 'maximo' as const,
+        supportLevel: 2 as const,
+      },
+    ];
+    const cityRoyalties = computeTotalDailyCityFranchiseRoyalties(ownedFranchises);
+    expect(cityRoyalties).toBe(
+      getFranchiseDailyRoyalty(franchiseA, { royaltyPolicy: 'maximo', supportLevel: 2 })
+    );
+
+    const closing = computeDailyClosing(
+      {
+        money: 1000,
+        reputation: 75,
+        loans: [],
+        completedActions: [],
+        purchasedUpgrades: [],
+        unlockedSkills: [],
+        hiredStaff: [],
+        ownedBranches: [],
+        ownedFranchises,
+        businessLevel: 4,
+      },
+      null
+    );
+    expect(closing.franchiseRoyaltyIncome).toBe(cityRoyalties);
+    expect(closing.resultingBalance).toBe(1000 + cityRoyalties);
+
+    const validated = migrateAndValidateSave(
+      makeBaseSave({
+        ownedBranches: [
+          { id: branchA.id, tier: 2, openedOnDay: 5, operationFocus: 'foco_mercado' },
+        ],
+        ownedFranchises,
+        shopCustomization: {
+          ...DEFAULT_SHOP_CUSTOMIZATION,
+          facadeStyle: 'boutique_premium',
+          signageStyle: 'letras_caixa_ouro',
+          showcaseStyle: 'vitrine_luxo',
+        },
+      })
+    );
+    expect(validated).not.toBeNull();
+    expect(validated!.ownedBranches?.[0].operationFocus).toBe('foco_mercado');
+    expect(validated!.ownedFranchises?.[0].royaltyPolicy).toBe('maximo');
+    expect(validated!.shopCustomization?.facadeStyle).toBe('boutique_premium');
+    expect(validated!.shopCustomization?.signageStyle).toBe('letras_caixa_ouro');
+    expect(validated!.shopCustomization?.showcaseStyle).toBe('vitrine_luxo');
+  });
+
+  it('direciona perfis de clientes e bônus reais conforme fachada, letreiro e vitrine 3D', async () => {
+    const { computeStorefrontAttraction } = await import('../game/expansion');
+
+    const luxuryStorefront = {
+      ...DEFAULT_SHOP_CUSTOMIZATION,
+      facadeStyle: 'boutique_premium' as const,
+      signageStyle: 'letras_caixa_ouro' as const,
+      showcaseStyle: 'vitrine_luxo' as const,
+    };
+    const familyStorefront = {
+      ...DEFAULT_SHOP_CUSTOMIZATION,
+      facadeStyle: 'classica' as const,
+      signageStyle: 'madeira_artesanal' as const,
+      showcaseStyle: 'vitrine_familia' as const,
+    };
+
+    const luxAttr = computeStorefrontAttraction(luxuryStorefront);
+    const famAttr = computeStorefrontAttraction(familyStorefront);
+
+    expect(luxAttr.dominantProfiles).toContain('Empresário');
+    expect(luxAttr.unlocksCorporateEarly).toBe(true);
+    expect(luxAttr.demandBonusRatio).toBeGreaterThan(famAttr.demandBonusRatio);
+    expect(famAttr.dominantProfiles[0]).toBe('Família');
+
+    const bonusesWithLux = computeBusinessBonuses(
+      1,
+      [],
+      [],
+      [],
+      'equilibrado',
+      0,
+      luxuryStorefront,
+      []
+    );
+    const bonusesBase = computeBusinessBonuses(
+      1,
+      [],
+      [],
+      [],
+      'equilibrado',
+      0,
+      DEFAULT_SHOP_CUSTOMIZATION,
+      []
+    );
+    expect(bonusesWithLux.demandMultiplier).toBeGreaterThan(bonusesBase.demandMultiplier);
+    expect(bonusesWithLux.tipMultiplier).toBeGreaterThan(bonusesBase.tipMultiplier);
+
+    // Verifica que pedidos gerados em nível 1 com fachada luxo podem incluir Corporativo/Empresário
+    const sampledProfiles = new Set<string>();
+    for (let i = 0; i < 12; i++) {
+      const orders = generateDailyOrders(
+        'grafica',
+        1,
+        65,
+        [],
+        null,
+        [],
+        [],
+        'equilibrado',
+        0,
+        luxuryStorefront
+      );
+      orders.forEach((o) => sampledProfiles.add(o.customerType));
+    }
+    expect(sampledProfiles.has('Corporativo') || sampledProfiles.has('Empresário')).toBe(true);
+  });
 });

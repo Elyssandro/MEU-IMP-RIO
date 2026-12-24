@@ -252,6 +252,7 @@ export interface GameSaveData {
   pricingStrategy?: PricingStrategy;
   suppliesStock?: number;
   ownedBranches?: OwnedBranch[];
+  ownedFranchises?: OwnedFranchise[];
   claimedCampaignChapterIds?: string[];
   shopCustomization?: ShopCustomization;
   activeOrders: CustomerOrder[];
@@ -345,17 +346,45 @@ export type ShopLightingMoodId = 'natural' | 'quente' | 'galeria' | 'neon';
 
 export type ShopFloorFinishId = 'padrao' | 'marmore' | 'madeira' | 'cimento';
 
+export type CustomerProfileType = CustomerOrder['customerType'];
+
+export type ShopFacadeStyleId =
+  | 'classica'
+  | 'vidro_executivo'
+  | 'industrial_urbano'
+  | 'boutique_premium';
+
+export type ShopSignageStyleId =
+  | 'padrao'
+  | 'neon_urbano'
+  | 'letras_caixa_ouro'
+  | 'painel_led_digital'
+  | 'madeira_artesanal';
+
+export type ShopShowcaseStyleId =
+  | 'padrao'
+  | 'vitrine_ofertas'
+  | 'vitrine_tech'
+  | 'vitrine_familia'
+  | 'vitrine_luxo';
+
 export interface ShopCustomization {
   wallColor: ShopWallColorId;
   accentColor: ShopAccentColorId;
   lightingMood: ShopLightingMoodId;
   floorFinish: ShopFloorFinishId;
+  facadeStyle?: ShopFacadeStyleId;
+  signageStyle?: ShopSignageStyleId;
+  showcaseStyle?: ShopShowcaseStyleId;
 }
+
+export type BranchOperationFocus = 'padrao' | 'foco_lucro' | 'foco_mercado';
 
 export interface OwnedBranch {
   id: string;
   tier: 1 | 2 | 3;
   openedOnDay: number;
+  operationFocus?: BranchOperationFocus;
 }
 
 export interface BranchDefinition {
@@ -371,6 +400,31 @@ export interface BranchDefinition {
   minBusinessLevel: 1 | 2 | 3 | 4 | 5;
   minOwnedBranches: number;
   minimapPos: { x: number; z: number };
+  mapCoords: { x: number; y: number };
+}
+
+export type FranchiseRoyaltyPolicy = 'expansao' | 'padrao' | 'maximo';
+
+export interface OwnedFranchise {
+  id: string;
+  openedOnDay: number;
+  royaltyPolicy: FranchiseRoyaltyPolicy;
+  supportLevel: 1 | 2 | 3;
+}
+
+export interface FranchiseTerritoryDefinition {
+  id: string;
+  name: string;
+  zone: string;
+  partnerName: string;
+  description: string;
+  licenseCost: number;
+  supportUpgradeCost: number;
+  baseDailyRoyalty: number;
+  marketPowerBonus: number;
+  minBusinessLevel: 1 | 2 | 3 | 4 | 5;
+  minOwnedBranches: number;
+  mapCoords: { x: number; y: number };
 }
 
 export interface RivalCompetitor {

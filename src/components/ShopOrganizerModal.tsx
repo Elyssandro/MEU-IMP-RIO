@@ -31,17 +31,28 @@ import {
   RotateCcw,
   Palette,
   Sun,
+  Store,
+  Target,
+  Type,
+  Eye,
 } from 'lucide-react';
 import { CustomerOrder, GameSaveData, ShopCustomization } from '../types/game';
 import {
   ACCENT_COLOR_OPTIONS,
+  ALL_CUSTOMER_PROFILES,
+  computeStorefrontAttraction,
   DEFAULT_SHOP_CUSTOMIZATION,
+  FACADE_STYLE_OPTIONS,
   FLOOR_FINISH_OPTIONS,
   LIGHTING_MOOD_OPTIONS,
+  SHOWCASE_STYLE_OPTIONS,
+  SIGNAGE_STYLE_OPTIONS,
   WALL_COLOR_OPTIONS,
 } from '../game/expansion';
 import { formatBRL } from '../game/money';
 import { sound } from '../services/audio';
+
+export type ShopOrganizerTab = 'layout' | 'storefront' | 'style3d';
 
 export interface ShopZoneSpec {
   id: string;
@@ -81,6 +92,7 @@ export const DEFAULT_SHOP_ZONE_IDS = DEFAULT_SHOP_ZONES.map((z) => z.id);
 
 interface ShopOrganizerModalProps {
   gameData: GameSaveData;
+  initialTab?: ShopOrganizerTab;
   onClose: () => void;
   onReorderZones: (nextZoneIds: string[]) => void;
   onReorderOrders: (nextOrders: CustomerOrder[]) => void;
@@ -200,12 +212,13 @@ const SortableOrderItem: React.FC<{ order: CustomerOrder; rank: number }> = ({ o
 
 export const ShopOrganizerModal: React.FC<ShopOrganizerModalProps> = ({
   gameData,
+  initialTab = 'layout',
   onClose,
   onReorderZones,
   onReorderOrders,
   onUpdateCustomization,
 }) => {
-  const [tab, setTab] = useState<'layout' | 'style3d'>('layout');
+  const [tab, setTab] = useState<ShopOrganizerTab>(initialTab);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -228,7 +241,14 @@ export const ShopOrganizerModal: React.FC<ShopOrganizerModalProps> = ({
     [orderedZoneIds]
   );
 
-  const customization: ShopCustomization = gameData.shopCustomization ?? DEFAULT_SHOP_CUSTOMIZATION;
+  const customization: ShopCustomization = {
+    ...DEFAULT_SHOP_CUSTOMIZATION,
+    ...(gameData.shopCustomization ?? {}),
+  };
+  const storefrontAttraction = useMemo(
+    () => computeStorefrontAttraction(customization),
+    [customization]
+  );
   const activeOrders = gameData.activeOrders || [];
 
   const handleZoneDragEnd = (event: DragEndEvent) => {
@@ -261,7 +281,7 @@ export const ShopOrganizerModal: React.FC<ShopOrganizerModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/88 p-3 sm:p-6">
-      <div className="w-full max-w-4xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
+      <div className="w-full max-w-5xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
         {/* Cabeçalho */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-950/80">
           <div>
@@ -270,7 +290,7 @@ export const ShopOrganizerModal: React.FC<ShopOrganizerModalProps> = ({
               <span>ATELIÊ & ORGANIZAÇÃO DA LOJA 3D</span>
             </div>
             <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
-              Layout, Fila de Clientes & Personalização 3D
+              Layout, Fachada, Letreiros, Vitrines & Acabamento 3D
             </h2>
           </div>
 
@@ -288,21 +308,37 @@ export const ShopOrganizerModal: React.FC<ShopOrganizerModalProps> = ({
         </div>
 
         {/* Abas */}
-        <div className="flex items-center gap-2 px-6 py-2.5 bg-slate-950/60 border-b border-slate-800">
+        <div className="flex items-center gap-2 px-6 py-2.5 bg-slate-950/60 border-b border-slate-800 overflow-x-auto">
           <button
             type="button"
             onClick={() => {
               sound.playClick();
               setTab('layout');
             }}
-            className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+            className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
               tab === 'layout'
                 ? 'bg-emerald-600/20 border border-emerald-500/60 text-emerald-300'
                 : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-white'
             }`}
           >
             <LayoutGrid className="w-3.5 h-3.5" />
-            <span>Setores & Prioridade da Fila</span>
+            <span>Setores & Fila</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              sound.playClick();
+              setTab('storefront');
+            }}
+            className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+              tab === 'storefront'
+                ? 'bg-amber-600/20 border border-amber-500/60 text-amber-300'
+                : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-white'
+            }`}
+          >
+            <Store className="w-3.5 h-3.5" />
+            <span>Fachada, Letreiro & Vitrine</span>
           </button>
 
           <button
@@ -311,14 +347,14 @@ export const ShopOrganizerModal: React.FC<ShopOrganizerModalProps> = ({
               sound.playClick();
               setTab('style3d');
             }}
-            className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+            className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
               tab === 'style3d'
                 ? 'bg-sky-600/20 border border-sky-500/60 text-sky-300'
                 : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-white'
             }`}
           >
             <Palette className="w-3.5 h-3.5" />
-            <span>Cores, Piso & Iluminação 3D</span>
+            <span>Cores, Piso & Iluminação</span>
           </button>
         </div>
 
@@ -407,6 +443,258 @@ export const ShopOrganizerModal: React.FC<ShopOrganizerModalProps> = ({
                   </SortableContext>
                 </DndContext>
               )}
+            </section>
+          </div>
+        ) : tab === 'storefront' ? (
+          <div className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-5">
+            {/* Radar de Atração de Perfis de Clientes */}
+            <section className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-400">
+                    <Target className="w-4 h-4" />
+                    <span>RADAR DE ATRAÇÃO DE CLIENTES DA FACHADA</span>
+                  </div>
+                  <p className="text-xs text-slate-300 mt-1">
+                    Perfil dominante:{' '}
+                    <strong className="text-white">
+                      {storefrontAttraction.dominantProfiles[0]} ·{' '}
+                      {storefrontAttraction.dominantProfiles[1]}
+                    </strong>
+                    {storefrontAttraction.unlocksCorporateEarly && (
+                      <span className="text-amber-300 font-semibold">
+                        {' '}
+                        · Atrai pedidos Corporativos antecipadamente
+                      </span>
+                    )}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono-numbers">
+                  <span className="text-emerald-400 font-bold">
+                    +{Math.round(storefrontAttraction.demandBonusRatio * 100)}% ticket
+                  </span>
+                  <span className="text-slate-700">·</span>
+                  <span className="text-amber-300 font-bold">
+                    +{Math.round(storefrontAttraction.tipBonusRatio * 100)}% gorjetas
+                  </span>
+                  <span className="text-slate-700">·</span>
+                  <span className="text-sky-300 font-bold">
+                    +{storefrontAttraction.marketPowerBonus} mercado
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-1">
+                {ALL_CUSTOMER_PROFILES.map((profile) => {
+                  const score = storefrontAttraction.profileScores[profile];
+                  const isDominant = storefrontAttraction.dominantProfiles.includes(profile);
+                  return (
+                    <div key={profile} className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span
+                          className={
+                            isDominant ? 'font-bold text-white' : 'font-medium text-slate-400'
+                          }
+                        >
+                          {profile}
+                        </span>
+                        <span
+                          className={`font-mono-numbers font-bold ${
+                            isDominant ? 'text-amber-300' : 'text-slate-400'
+                          }`}
+                        >
+                          {score}%
+                        </span>
+                      </div>
+                      <div className="h-2 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            isDominant ? 'bg-amber-400' : 'bg-slate-600'
+                          }`}
+                          style={{ width: `${score}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-[11px] text-slate-400">
+                <span>
+                  {(gameData.ordersCompletedToday || 0) === 0
+                    ? 'A fachada 3D e a fila de clientes de hoje se adaptam imediatamente ao estilo escolhido.'
+                    : 'A fachada 3D atualiza na hora; os novos perfis de clientes chegam na próxima abertura de expediente.'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateStyle({
+                      facadeStyle: 'classica',
+                      signageStyle: 'padrao',
+                      showcaseStyle: 'padrao',
+                    })
+                  }
+                  className="text-slate-400 hover:text-white flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Restaurar fachada padrão</span>
+                </button>
+              </div>
+            </section>
+
+            {/* Arquitetura da Fachada 3D */}
+            <section className="space-y-2.5">
+              <div className="flex items-center gap-1.5">
+                <Store className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-sm font-bold text-white">Arquitetura da Fachada 3D</h3>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {FACADE_STYLE_OPTIONS.map((opt) => {
+                  const selected = (customization.facadeStyle ?? 'classica') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updateStyle({ facadeStyle: opt.id })}
+                      className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer flex flex-col justify-between gap-2.5 ${
+                        selected
+                          ? 'bg-emerald-950/35 border-emerald-500 text-white'
+                          : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-3 h-3 rounded-sm border border-white/20 shrink-0"
+                              style={{ backgroundColor: opt.swatch }}
+                            />
+                            <span className="text-xs font-bold truncate">{opt.label}</span>
+                          </div>
+                          {selected && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-1.5 leading-snug">
+                          {opt.subtitle}
+                        </p>
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-800/80 space-y-0.5 text-[10px]">
+                        <div className="text-amber-300 font-semibold">
+                          Atrai: {opt.attracts.join(' · ')}
+                        </div>
+                        <div className="text-slate-400 font-mono-numbers">
+                          +{Math.round(opt.demandBonusRatio * 100)}% ticket · +
+                          {Math.round(opt.tipBonusRatio * 100)}% gorjeta · +{opt.marketPowerBonus}{' '}
+                          mercado
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Estilo do Letreiro Luminoso 3D */}
+            <section className="space-y-2.5">
+              <div className="flex items-center gap-1.5">
+                <Type className="w-4 h-4 text-amber-400" />
+                <h3 className="text-sm font-bold text-white">Letreiro & Identidade Luminosa 3D</h3>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                {SIGNAGE_STYLE_OPTIONS.map((opt) => {
+                  const selected = (customization.signageStyle ?? 'padrao') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updateStyle({ signageStyle: opt.id })}
+                      className={`p-3 rounded-xl border text-left transition-colors cursor-pointer flex flex-col justify-between gap-2 ${
+                        selected
+                          ? 'bg-amber-950/35 border-amber-500 text-white'
+                          : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="w-2.5 h-2.5 rounded-sm border border-white/20 shrink-0"
+                              style={{ backgroundColor: opt.swatch }}
+                            />
+                            <span className="text-xs font-bold truncate">{opt.label}</span>
+                          </div>
+                          {selected && <CheckCircle2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-1 leading-snug">
+                          {opt.subtitle}
+                        </p>
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-800/80 space-y-0.5 text-[10px]">
+                        <div className="text-amber-300 font-semibold">
+                          {opt.attracts.join(' · ')}
+                        </div>
+                        <div className="text-slate-400 font-mono-numbers">
+                          +{Math.round(opt.demandBonusRatio * 100)}% ticket · +{opt.marketPowerBonus}{' '}
+                          merc.
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Vitrine Temática 3D */}
+            <section className="space-y-2.5">
+              <div className="flex items-center gap-1.5">
+                <Eye className="w-4 h-4 text-sky-400" />
+                <h3 className="text-sm font-bold text-white">Cenário das Vitrines Frontais 3D</h3>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                {SHOWCASE_STYLE_OPTIONS.map((opt) => {
+                  const selected = (customization.showcaseStyle ?? 'padrao') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updateStyle({ showcaseStyle: opt.id })}
+                      className={`p-3 rounded-xl border text-left transition-colors cursor-pointer flex flex-col justify-between gap-2 ${
+                        selected
+                          ? 'bg-sky-950/35 border-sky-500 text-white'
+                          : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="w-2.5 h-2.5 rounded-sm border border-white/20 shrink-0"
+                              style={{ backgroundColor: opt.swatch }}
+                            />
+                            <span className="text-xs font-bold truncate">{opt.label}</span>
+                          </div>
+                          {selected && <CheckCircle2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-1 leading-snug">
+                          {opt.subtitle}
+                        </p>
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-800/80 space-y-0.5 text-[10px]">
+                        <div className="text-sky-300 font-semibold">
+                          {opt.attracts.join(' · ')}
+                        </div>
+                        <div className="text-slate-400 font-mono-numbers">
+                          +{Math.round(opt.demandBonusRatio * 100)}% ticket · +
+                          {Math.round(opt.tipBonusRatio * 100)}% gorj.
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </section>
           </div>
         ) : (

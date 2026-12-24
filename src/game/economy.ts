@@ -12,8 +12,10 @@ import {
   MinigameBand,
   MinigameResult,
   OwnedBranch,
+  OwnedFranchise,
   PricingStrategy,
   PropertyStageId,
+  ShopCustomization,
 } from '../types/game';
 import {
   BUSINESS_LEVELS,
@@ -23,7 +25,9 @@ import {
   STAFF_ROSTER,
 } from './constants';
 import {
+  computeStorefrontAttraction,
   computeTotalDailyBranchIncome,
+  computeTotalDailyCityFranchiseRoyalties,
   PRICING_STRATEGIES,
   STOCK_SUPPLIES_DISCOUNT_RATIO,
 } from './expansion';
@@ -190,12 +194,16 @@ export function computeBusinessBonuses(
   unlockedSkills: string[] = [],
   hiredStaff: string[] = [],
   pricingStrategy: PricingStrategy = 'equilibrado',
-  marketDominanceBonus = 0
+  marketDominanceBonus = 0,
+  shopCustomization?: ShopCustomization,
+  ownedFranchises: OwnedFranchise[] = []
 ): BusinessBonuses {
   const owned = new Set(purchasedUpgrades);
   const skills = computeSkillBonuses(unlockedSkills);
   const staff = computeStaffBonuses(hiredStaff);
   const pricing = PRICING_STRATEGIES[pricingStrategy] ?? PRICING_STRATEGIES.equilibrado;
+  const storefront = computeStorefrontAttraction(shopCustomization);
+  const cityFranchiseRoyalties = computeTotalDailyCityFranchiseRoyalties(ownedFranchises);
 
   let rawQuality = 0;
   let totalDemandBonus = 0;
@@ -219,7 +227,11 @@ export function computeBusinessBonuses(
 
   const demandMultiplier = Number(
     (
-      (1 + totalDemandBonus / 250 + skills.demandBonusRatio + marketDominanceBonus) *
+      (1 +
+        totalDemandBonus / 250 +
+        skills.demandBonusRatio +
+        marketDominanceBonus +
+        storefront.demandBonusRatio) *
       pricing.budgetMultiplier
     ).toFixed(3)
   );
@@ -237,7 +249,8 @@ export function computeBusinessBonuses(
         (owned.has('upg_atend_balcao_lounge') ? 0.25 : 0) +
         (owned.has('upg_atend_totem_digital') ? 0.15 : 0) +
         skills.tipBonusRatio +
-        staff.tipBonusRatio) *
+        staff.tipBonusRatio +
+        storefront.tipBonusRatio) *
       pricing.tipBonusMultiplier
     ).toFixed(2)
   );
@@ -288,10 +301,10 @@ export function computeBusinessBonuses(
     reputationGainMultiplier: Number((1 + skills.reputationGainBonusRatio).toFixed(2)),
     reputationLossReductionRatio: skills.reputationLossReductionRatio,
     staffServiceSpeedBonusRatio: skills.staffServiceSpeedBonusRatio,
-    dailyFranchiseRoyalties: skills.dailyFranchiseRoyalties,
+    dailyFranchiseRoyalties: addMoney(skills.dailyFranchiseRoyalties, cityFranchiseRoyalties),
     dailyOrderLimit,
     dailyWages,
-    hasCorporateTraffic: owned.has('upg_mkt_trafego_pago'),
+    hasCorporateTraffic: owned.has('upg_mkt_trafego_pago') || storefront.unlocksCorporateEarly,
   };
 }
 
@@ -393,6 +406,8 @@ export function computeDailyClosing(
     unlockedSkills?: string[];
     hiredStaff?: string[];
     ownedBranches?: OwnedBranch[];
+    ownedFranchises?: OwnedFranchise[];
+    shopCustomization?: ShopCustomization;
   },
   activeEvent: DailyEvent | null
 ): DailyClosingResult {
@@ -400,7 +415,11 @@ export function computeDailyClosing(
     gameData.businessLevel || 1,
     gameData.purchasedUpgrades,
     gameData.unlockedSkills,
-    gameData.hiredStaff
+    gameData.hiredStaff,
+    'equilibrado',
+    0,
+    gameData.shopCustomization,
+    gameData.ownedFranchises
   );
 
   const franchiseRoyaltyIncome = bonuses.dailyFranchiseRoyalties;

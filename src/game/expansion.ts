@@ -5,16 +5,24 @@
 
 import {
   BranchDefinition,
+  BranchOperationFocus,
   CampaignChapter,
+  CustomerProfileType,
   DailyEvent,
+  FranchiseRoyaltyPolicy,
+  FranchiseTerritoryDefinition,
   GameSaveData,
   OwnedBranch,
+  OwnedFranchise,
   PricingStrategy,
   RivalCompetitor,
   ShopAccentColorId,
   ShopCustomization,
+  ShopFacadeStyleId,
   ShopFloorFinishId,
   ShopLightingMoodId,
+  ShopShowcaseStyleId,
+  ShopSignageStyleId,
   ShopWallColorId,
   SupplyPack,
 } from '../types/game';
@@ -25,6 +33,9 @@ export const DEFAULT_SHOP_CUSTOMIZATION: ShopCustomization = {
   accentColor: 'segmento',
   lightingMood: 'natural',
   floorFinish: 'padrao',
+  facadeStyle: 'classica',
+  signageStyle: 'padrao',
+  showcaseStyle: 'padrao',
 };
 
 export const WALL_COLOR_OPTIONS: Array<{
@@ -104,6 +115,257 @@ export const FLOOR_FINISH_OPTIONS: Array<{
   { id: 'madeira', label: 'Madeira Nobre', swatch: '#92400e', tintHex: 0xc08457, roughness: 0.48 },
   { id: 'cimento', label: 'Cimento Queimado', swatch: '#475569', tintHex: 0x64748b, roughness: 0.62 },
 ];
+
+export interface StorefrontStyleOption<T extends string> {
+  id: T;
+  label: string;
+  subtitle: string;
+  swatch: string;
+  attracts: CustomerProfileType[];
+  profileWeights: Partial<Record<CustomerProfileType, number>>;
+  demandBonusRatio: number;
+  tipBonusRatio: number;
+  marketPowerBonus: number;
+}
+
+export const FACADE_STYLE_OPTIONS: Array<StorefrontStyleOption<ShopFacadeStyleId>> = [
+  {
+    id: 'classica',
+    label: 'Clássica de Bairro',
+    subtitle: 'Toldo listrado tradicional e jardineiras acolhedoras.',
+    swatch: '#0284c7',
+    attracts: ['Família', 'Comerciante'],
+    profileWeights: { Família: 16, Comerciante: 12 },
+    demandBonusRatio: 0,
+    tipBonusRatio: 0.03,
+    marketPowerBonus: 2,
+  },
+  {
+    id: 'vidro_executivo',
+    label: 'Corporativa de Vidro',
+    subtitle: 'Brises metálicos escovados e marquise arquitetônica executiva.',
+    swatch: '#38bdf8',
+    attracts: ['Corporativo', 'Empresário'],
+    profileWeights: { Corporativo: 24, Empresário: 18 },
+    demandBonusRatio: 0.05,
+    tipBonusRatio: 0.04,
+    marketPowerBonus: 7,
+  },
+  {
+    id: 'industrial_urbano',
+    label: 'Industrial Urbana',
+    subtitle: 'Pórticos de aço grafite, toldo corrugado e arandelas quentes.',
+    swatch: '#f97316',
+    attracts: ['Estudante', 'Comerciante'],
+    profileWeights: { Estudante: 24, Comerciante: 16 },
+    demandBonusRatio: 0.03,
+    tipBonusRatio: 0.05,
+    marketPowerBonus: 5,
+  },
+  {
+    id: 'boutique_premium',
+    label: 'Boutique Luxo',
+    subtitle: 'Pilastras douradas, frontão iluminado e moldura de galeria.',
+    swatch: '#eab308',
+    attracts: ['Empresário', 'Corporativo'],
+    profileWeights: { Empresário: 26, Corporativo: 20 },
+    demandBonusRatio: 0.06,
+    tipBonusRatio: 0.08,
+    marketPowerBonus: 8,
+  },
+];
+
+export const SIGNAGE_STYLE_OPTIONS: Array<StorefrontStyleOption<ShopSignageStyleId>> = [
+  {
+    id: 'padrao',
+    label: 'Letreiro Padrão',
+    subtitle: 'Placa comercial nítida com moldura da marca.',
+    swatch: '#64748b',
+    attracts: ['Comerciante', 'Família'],
+    profileWeights: { Comerciante: 8, Família: 8 },
+    demandBonusRatio: 0,
+    tipBonusRatio: 0,
+    marketPowerBonus: 0,
+  },
+  {
+    id: 'neon_urbano',
+    label: 'Neon Urbano',
+    subtitle: 'Tubos luminosos de alto brilho que chamam atenção de longe.',
+    swatch: '#22d3ee',
+    attracts: ['Estudante', 'Comerciante'],
+    profileWeights: { Estudante: 26, Comerciante: 12 },
+    demandBonusRatio: 0.03,
+    tipBonusRatio: 0.04,
+    marketPowerBonus: 6,
+  },
+  {
+    id: 'letras_caixa_ouro',
+    label: 'Letras Caixa Ouro',
+    subtitle: 'Acabamento metálico dourado com refletores arquitetônicos.',
+    swatch: '#f59e0b',
+    attracts: ['Empresário', 'Corporativo'],
+    profileWeights: { Empresário: 22, Corporativo: 22 },
+    demandBonusRatio: 0.05,
+    tipBonusRatio: 0.06,
+    marketPowerBonus: 8,
+  },
+  {
+    id: 'painel_led_digital',
+    label: 'Painel LED Digital',
+    subtitle: 'Display luminoso de alta visibilidade na avenida principal.',
+    swatch: '#10b981',
+    attracts: ['Comerciante', 'Corporativo'],
+    profileWeights: { Comerciante: 24, Corporativo: 16 },
+    demandBonusRatio: 0.04,
+    tipBonusRatio: 0.03,
+    marketPowerBonus: 9,
+  },
+  {
+    id: 'madeira_artesanal',
+    label: 'Madeira Artesanal',
+    subtitle: 'Ripado nobre com letreiro esculpido e arandelas âmbar.',
+    swatch: '#b45309',
+    attracts: ['Família', 'Comerciante'],
+    profileWeights: { Família: 28, Comerciante: 10 },
+    demandBonusRatio: 0.02,
+    tipBonusRatio: 0.06,
+    marketPowerBonus: 5,
+  },
+];
+
+export const SHOWCASE_STYLE_OPTIONS: Array<StorefrontStyleOption<ShopShowcaseStyleId>> = [
+  {
+    id: 'padrao',
+    label: 'Vitrine Limpa',
+    subtitle: 'Vidro amplo com visão direta para o interior da loja.',
+    swatch: '#94a3b8',
+    attracts: ['Família', 'Comerciante'],
+    profileWeights: { Família: 6, Comerciante: 6 },
+    demandBonusRatio: 0,
+    tipBonusRatio: 0,
+    marketPowerBonus: 0,
+  },
+  {
+    id: 'vitrine_ofertas',
+    label: 'Vitrine Ofertas',
+    subtitle: 'Cubos promocionais em degraus que aceleram o fluxo diário.',
+    swatch: '#f43f5e',
+    attracts: ['Estudante', 'Comerciante'],
+    profileWeights: { Estudante: 24, Comerciante: 22 },
+    demandBonusRatio: 0.03,
+    tipBonusRatio: 0.02,
+    marketPowerBonus: 5,
+  },
+  {
+    id: 'vitrine_tech',
+    label: 'Vitrine Tech & Corp',
+    subtitle: 'Totens digitais iluminados e pedestais em grafite fosco.',
+    swatch: '#0ea5e9',
+    attracts: ['Corporativo', 'Empresário'],
+    profileWeights: { Corporativo: 28, Empresário: 16 },
+    demandBonusRatio: 0.05,
+    tipBonusRatio: 0.05,
+    marketPowerBonus: 6,
+  },
+  {
+    id: 'vitrine_familia',
+    label: 'Vitrine Acolhedora',
+    subtitle: 'Mesas expositoras em madeira clara, plantas e abajures quentes.',
+    swatch: '#22c55e',
+    attracts: ['Família', 'Estudante'],
+    profileWeights: { Família: 30, Estudante: 12 },
+    demandBonusRatio: 0.02,
+    tipBonusRatio: 0.06,
+    marketPowerBonus: 4,
+  },
+  {
+    id: 'vitrine_luxo',
+    label: 'Vitrine Galeria Luxo',
+    subtitle: 'Pedestais em mármore, arcos dourados e iluminação de museu.',
+    swatch: '#facc15',
+    attracts: ['Empresário', 'Corporativo'],
+    profileWeights: { Empresário: 28, Corporativo: 22 },
+    demandBonusRatio: 0.06,
+    tipBonusRatio: 0.08,
+    marketPowerBonus: 7,
+  },
+];
+
+export const ALL_CUSTOMER_PROFILES: CustomerProfileType[] = [
+  'Estudante',
+  'Comerciante',
+  'Família',
+  'Empresário',
+  'Corporativo',
+];
+
+export interface StorefrontAttractionSummary {
+  profileScores: Record<CustomerProfileType, number>;
+  dominantProfiles: [CustomerProfileType, CustomerProfileType];
+  demandBonusRatio: number;
+  tipBonusRatio: number;
+  marketPowerBonus: number;
+  unlocksCorporateEarly: boolean;
+  summaryLabel: string;
+}
+
+export function computeStorefrontAttraction(
+  customization?: ShopCustomization
+): StorefrontAttractionSummary {
+  const facade =
+    FACADE_STYLE_OPTIONS.find((f) => f.id === (customization?.facadeStyle ?? 'classica')) ??
+    FACADE_STYLE_OPTIONS[0];
+  const signage =
+    SIGNAGE_STYLE_OPTIONS.find((s) => s.id === (customization?.signageStyle ?? 'padrao')) ??
+    SIGNAGE_STYLE_OPTIONS[0];
+  const showcase =
+    SHOWCASE_STYLE_OPTIONS.find((v) => v.id === (customization?.showcaseStyle ?? 'padrao')) ??
+    SHOWCASE_STYLE_OPTIONS[0];
+
+  const scores: Record<CustomerProfileType, number> = {
+    Estudante: 28,
+    Comerciante: 30,
+    Família: 30,
+    Empresário: 26,
+    Corporativo: 24,
+  };
+
+  for (const source of [facade, signage, showcase]) {
+    for (const profile of ALL_CUSTOMER_PROFILES) {
+      const add = source.profileWeights[profile] ?? 0;
+      scores[profile] = Math.min(100, scores[profile] + add);
+    }
+  }
+
+  const sorted = [...ALL_CUSTOMER_PROFILES].sort((a, b) => scores[b] - scores[a]);
+  const dominantProfiles: [CustomerProfileType, CustomerProfileType] = [sorted[0], sorted[1]];
+
+  const demandBonusRatio = Number(
+    Math.min(
+      0.16,
+      facade.demandBonusRatio + signage.demandBonusRatio + showcase.demandBonusRatio
+    ).toFixed(3)
+  );
+  const tipBonusRatio = Number(
+    Math.min(
+      0.2,
+      facade.tipBonusRatio + signage.tipBonusRatio + showcase.tipBonusRatio
+    ).toFixed(3)
+  );
+  const marketPowerBonus =
+    facade.marketPowerBonus + signage.marketPowerBonus + showcase.marketPowerBonus;
+  const unlocksCorporateEarly = scores.Corporativo >= 62 || scores.Empresário >= 62;
+
+  return {
+    profileScores: scores,
+    dominantProfiles,
+    demandBonusRatio,
+    tipBonusRatio,
+    marketPowerBonus,
+    unlocksCorporateEarly,
+    summaryLabel: `Atração principal: ${dominantProfiles[0]} e ${dominantProfiles[1]}`,
+  };
+}
 
 export interface PricingStrategySpec {
   id: PricingStrategy;
@@ -189,6 +451,39 @@ export function getEffectiveSupplyPackCost(
   return Math.max(25, Math.round(multiplyMoney(pack.baseCost, eventMult * skillDiscount)));
 }
 
+export const BRANCH_FOCUS_OPTIONS: Record<
+  BranchOperationFocus,
+  {
+    id: BranchOperationFocus;
+    label: string;
+    shortEffect: string;
+    profitMultiplier: number;
+    marketPowerMultiplier: number;
+  }
+> = {
+  padrao: {
+    id: 'padrao',
+    label: 'Equilibrada',
+    shortEffect: '100% lucro · 100% marca',
+    profitMultiplier: 1.0,
+    marketPowerMultiplier: 1.0,
+  },
+  foco_lucro: {
+    id: 'foco_lucro',
+    label: 'Alta Margem',
+    shortEffect: '+18% lucro · -10% marca',
+    profitMultiplier: 1.18,
+    marketPowerMultiplier: 0.9,
+  },
+  foco_mercado: {
+    id: 'foco_mercado',
+    label: 'Domínio Local',
+    shortEffect: '-8% lucro · +35% marca',
+    profitMultiplier: 0.92,
+    marketPowerMultiplier: 1.35,
+  },
+};
+
 export const BRANCH_CATALOG: BranchDefinition[] = [
   {
     id: 'branch_galeria_central',
@@ -203,6 +498,7 @@ export const BRANCH_CATALOG: BranchDefinition[] = [
     minBusinessLevel: 1,
     minOwnedBranches: 0,
     minimapPos: { x: -26, z: -2 },
+    mapCoords: { x: 24, y: 42 },
   },
   {
     id: 'branch_avenida_norte',
@@ -217,6 +513,7 @@ export const BRANCH_CATALOG: BranchDefinition[] = [
     minBusinessLevel: 2,
     minOwnedBranches: 0,
     minimapPos: { x: 26, z: 26 },
+    mapCoords: { x: 66, y: 24 },
   },
   {
     id: 'branch_shopping_boulevard',
@@ -231,6 +528,7 @@ export const BRANCH_CATALOG: BranchDefinition[] = [
     minBusinessLevel: 3,
     minOwnedBranches: 1,
     minimapPos: { x: 28, z: -2 },
+    mapCoords: { x: 78, y: 54 },
   },
   {
     id: 'branch_hub_franquias',
@@ -245,6 +543,103 @@ export const BRANCH_CATALOG: BranchDefinition[] = [
     minBusinessLevel: 4,
     minOwnedBranches: 2,
     minimapPos: { x: -24, z: 26 },
+    mapCoords: { x: 34, y: 78 },
+  },
+];
+
+export const FRANCHISE_ROYALTY_POLICIES: Record<
+  FranchiseRoyaltyPolicy,
+  {
+    id: FranchiseRoyaltyPolicy;
+    label: string;
+    rateLabel: string;
+    shortEffect: string;
+    royaltyMultiplier: number;
+    marketPowerMultiplier: number;
+  }
+> = {
+  expansao: {
+    id: 'expansao',
+    label: 'Expansão',
+    rateLabel: '6%',
+    shortEffect: '85% royalty · +45% presença',
+    royaltyMultiplier: 0.85,
+    marketPowerMultiplier: 1.45,
+  },
+  padrao: {
+    id: 'padrao',
+    label: 'Padrão',
+    rateLabel: '10%',
+    shortEffect: '100% royalty · 100% presença',
+    royaltyMultiplier: 1.0,
+    marketPowerMultiplier: 1.0,
+  },
+  maximo: {
+    id: 'maximo',
+    label: 'Premium',
+    rateLabel: '15%',
+    shortEffect: '+24% royalty · -18% presença',
+    royaltyMultiplier: 1.24,
+    marketPowerMultiplier: 0.82,
+  },
+};
+
+export const FRANCHISE_CATALOG: FranchiseTerritoryDefinition[] = [
+  {
+    id: 'franq_parque_flores',
+    name: 'Franquia Parque das Flores',
+    zone: 'Zona Residencial Sul',
+    partnerName: 'Clara & Associados',
+    description: 'Licença de marca em bairro nobre familiar com alto índice de recompra.',
+    licenseCost: 2400,
+    supportUpgradeCost: 1350,
+    baseDailyRoyalty: 185,
+    marketPowerBonus: 16,
+    minBusinessLevel: 2,
+    minOwnedBranches: 1,
+    mapCoords: { x: 18, y: 74 },
+  },
+  {
+    id: 'franq_campus_uni',
+    name: 'Franquia Campus Universitário',
+    zone: 'Polo Estudantil Oeste',
+    partnerName: 'Grupo Conecta',
+    description: 'Operação jovem de altíssimo giro ao lado das faculdades e coworkings.',
+    licenseCost: 3900,
+    supportUpgradeCost: 2100,
+    baseDailyRoyalty: 305,
+    marketPowerBonus: 22,
+    minBusinessLevel: 3,
+    minOwnedBranches: 1,
+    mapCoords: { x: 22, y: 18 },
+  },
+  {
+    id: 'franq_distrito_ind',
+    name: 'Franquia Distrito Empresarial',
+    zone: 'Corredor Leste',
+    partnerName: 'Vanguarda Comércio',
+    description: 'Contrato B2B atendendo empresas e fornecedores corporativos do polo leste.',
+    licenseCost: 5900,
+    supportUpgradeCost: 3200,
+    baseDailyRoyalty: 470,
+    marketPowerBonus: 28,
+    minBusinessLevel: 3,
+    minOwnedBranches: 2,
+    mapCoords: { x: 84, y: 26 },
+  },
+  {
+    id: 'franq_terminal_metro',
+    name: 'Franquia Terminal Metropolitano',
+    zone: 'Eixo Central Metropolitano',
+    partnerName: 'Holding Central',
+    description: 'Unidade âncora no maior entroncamento da cidade com alcance regional.',
+    licenseCost: 9200,
+    supportUpgradeCost: 4800,
+    baseDailyRoyalty: 760,
+    marketPowerBonus: 38,
+    minBusinessLevel: 4,
+    minOwnedBranches: 3,
+    mapCoords: { x: 76, y: 80 },
   },
 ];
 
@@ -275,9 +670,14 @@ export const RIVAL_COMPETITORS: RivalCompetitor[] = [
   },
 ];
 
-export function getBranchDailyProfit(branchDef: BranchDefinition, tier: 1 | 2 | 3): number {
+export function getBranchDailyProfit(
+  branchDef: BranchDefinition,
+  tier: 1 | 2 | 3,
+  operationFocus: BranchOperationFocus = 'padrao'
+): number {
   const tierMultiplier = tier === 1 ? 1 : tier === 2 ? 1.45 : 2.05;
-  return Math.round(branchDef.baseDailyNetProfit * tierMultiplier);
+  const focus = BRANCH_FOCUS_OPTIONS[operationFocus] ?? BRANCH_FOCUS_OPTIONS.padrao;
+  return Math.round(branchDef.baseDailyNetProfit * tierMultiplier * focus.profitMultiplier);
 }
 
 export function getBranchUpgradeCost(branchDef: BranchDefinition, currentTier: 1 | 2 | 3): number {
@@ -292,7 +692,39 @@ export function computeTotalDailyBranchIncome(ownedBranches: OwnedBranch[] = [])
   for (const owned of ownedBranches) {
     const def = BRANCH_CATALOG.find((b) => b.id === owned.id);
     if (!def) continue;
-    total = addMoney(total, getBranchDailyProfit(def, owned.tier));
+    total = addMoney(total, getBranchDailyProfit(def, owned.tier, owned.operationFocus ?? 'padrao'));
+  }
+  return total;
+}
+
+export function getFranchiseDailyRoyalty(
+  franchiseDef: FranchiseTerritoryDefinition,
+  owned: Pick<OwnedFranchise, 'royaltyPolicy' | 'supportLevel'>
+): number {
+  const supportMult = owned.supportLevel === 1 ? 1 : owned.supportLevel === 2 ? 1.38 : 1.85;
+  const policy =
+    FRANCHISE_ROYALTY_POLICIES[owned.royaltyPolicy] ?? FRANCHISE_ROYALTY_POLICIES.padrao;
+  return Math.round(franchiseDef.baseDailyRoyalty * supportMult * policy.royaltyMultiplier);
+}
+
+export function getFranchiseSupportUpgradeCost(
+  franchiseDef: FranchiseTerritoryDefinition,
+  currentLevel: 1 | 2 | 3
+): number {
+  if (currentLevel >= 3) return 0;
+  return currentLevel === 1
+    ? franchiseDef.supportUpgradeCost
+    : Math.round(franchiseDef.supportUpgradeCost * 1.6);
+}
+
+export function computeTotalDailyCityFranchiseRoyalties(
+  ownedFranchises: OwnedFranchise[] = []
+): number {
+  let total = 0;
+  for (const owned of ownedFranchises) {
+    const def = FRANCHISE_CATALOG.find((f) => f.id === owned.id);
+    if (!def) continue;
+    total = addMoney(total, getFranchiseDailyRoyalty(def, owned));
   }
   return total;
 }
@@ -321,16 +753,36 @@ export function computeMarketShare(
     | 'unlockedSkills'
     | 'pricingStrategy'
     | 'ownedBranches'
+    | 'ownedFranchises'
+    | 'shopCustomization'
   >
 ): MarketShareBreakdown {
   const pricing = PRICING_STRATEGIES[gameData.pricingStrategy ?? 'equilibrado'];
   const ownedBranches = gameData.ownedBranches ?? [];
+  const ownedFranchises = gameData.ownedFranchises ?? [];
+  const storefront = computeStorefrontAttraction(gameData.shopCustomization);
 
   let branchPower = 0;
   for (const owned of ownedBranches) {
     const def = BRANCH_CATALOG.find((b) => b.id === owned.id);
     if (!def) continue;
-    branchPower += def.marketPowerBonus * (owned.tier === 1 ? 1 : owned.tier === 2 ? 1.35 : 1.75);
+    const focus = BRANCH_FOCUS_OPTIONS[owned.operationFocus ?? 'padrao'] ?? BRANCH_FOCUS_OPTIONS.padrao;
+    branchPower +=
+      def.marketPowerBonus *
+      (owned.tier === 1 ? 1 : owned.tier === 2 ? 1.35 : 1.75) *
+      focus.marketPowerMultiplier;
+  }
+
+  let franchisePower = 0;
+  for (const owned of ownedFranchises) {
+    const def = FRANCHISE_CATALOG.find((f) => f.id === owned.id);
+    if (!def) continue;
+    const policy =
+      FRANCHISE_ROYALTY_POLICIES[owned.royaltyPolicy] ?? FRANCHISE_ROYALTY_POLICIES.padrao;
+    franchisePower +=
+      def.marketPowerBonus *
+      (owned.supportLevel === 1 ? 1 : owned.supportLevel === 2 ? 1.3 : 1.65) *
+      policy.marketPowerMultiplier;
   }
 
   const premiumRepCompensation =
@@ -346,6 +798,8 @@ export function computeMarketShare(
         (gameData.hiredStaff?.length || 0) * 6 +
         (gameData.unlockedSkills?.length || 0) * 3 +
         branchPower +
+        franchisePower +
+        storefront.marketPowerBonus +
         pricing.marketPowerBonus +
         premiumRepCompensation
     )

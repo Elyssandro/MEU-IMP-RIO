@@ -87,7 +87,9 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({ gameData, onClos
         gameData.unlockedSkills,
         gameData.hiredStaff,
         gameData.pricingStrategy,
-        marketShare.demandBonusFromDominance
+        marketShare.demandBonusFromDominance,
+        gameData.shopCustomization,
+        gameData.ownedFranchises
       ),
     [
       gameData.businessLevel,
@@ -96,6 +98,8 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({ gameData, onClos
       gameData.hiredStaff,
       gameData.pricingStrategy,
       marketShare.demandBonusFromDominance,
+      gameData.shopCustomization,
+      gameData.ownedFranchises,
     ]
   );
 

@@ -1698,29 +1698,31 @@ export class CityRenderer3D implements ISceneRenderer {
       this.propertyGroup.add(rusticJambL, rusticJambR);
     }
 
-    // 4. Fachada Comercial, Letreiro Neon e Toldo
+    // 4. Fachada Comercial, Letreiro Personalizado e Toldo/Marquise 3D
+    const facadeStyle = this.shopCustomization.facadeStyle ?? 'classica';
+    const signageStyle = this.shopCustomization.signageStyle ?? 'padrao';
+    const showcaseStyle = this.shopCustomization.showcaseStyle ?? 'padrao';
+
+    if (hasDoorsWindows && showcaseStyle !== 'padrao') {
+      const showcaseGroup = this.buildWindowShowcase(showcaseStyle, theme.hex, d);
+      this.propertyGroup.add(showcaseGroup);
+    }
+
     if (hasFacade || this.currentStage >= 5) {
-      const awning = this.createAwning(w - 0.8, 2.2, profile.maxAnisotropy);
-      awning.position.set(0, 4.15, d / 2 + 1.05);
-      this.propertyGroup.add(awning);
+      const facadeGroup = this.buildCustomFacade(facadeStyle, w, h, d, theme.hex, profile.maxAnisotropy);
+      this.propertyGroup.add(facadeGroup);
 
-      const sign = this.createSignboard(w - 2, 1.4, d / 2 + 0.34, h + 0.32, profile.maxAnisotropy);
+      const sign = this.createSignboard(
+        w - 1.8,
+        1.45,
+        d / 2 + 0.36,
+        h + 0.34,
+        profile.maxAnisotropy,
+        signageStyle,
+        theme.hex,
+        theme.css
+      );
       this.propertyGroup.add(sign);
-
-      const planterMat = this.pool.getStandardMaterial('planter', { color: 0x334155, roughness: 0.72 });
-      const foliageMat = this.pool.getStandardMaterial('foliage', { color: 0x15803d, roughness: 0.85 });
-      const planterGeo = this.pool.getGeometry('planter_geo', () => new THREE.BoxGeometry(0.85, 0.7, 0.85));
-      const shrubGeo = this.pool.getGeometry('shrub_geo', () => new THREE.DodecahedronGeometry(0.52, 1));
-
-      for (const px of [-4.6, 4.6]) {
-        const planter = new THREE.Mesh(planterGeo, planterMat);
-        planter.position.set(px, 0.5, d / 2 + 0.65);
-        this.propertyGroup.add(planter);
-
-        const shrub = new THREE.Mesh(shrubGeo, foliageMat);
-        shrub.position.set(px, 1.05, d / 2 + 0.65);
-        this.propertyGroup.add(shrub);
-      }
 
       if (this.businessLevel >= 2) {
         const ledMat = this.pool.getBasicMaterial(`led_strip_${theme.hex}`, { color: theme.hex });
@@ -1728,11 +1730,11 @@ export class CityRenderer3D implements ISceneRenderer {
           this.pool.getGeometry('prop_led_bar', () => new THREE.BoxGeometry(w + 0.85, 0.14, 0.16)),
           ledMat
         );
-        ledBar.position.set(0, h + 1.02, d / 2 + 0.42);
+        ledBar.position.set(0, h + 1.04, d / 2 + 0.42);
         this.propertyGroup.add(ledBar);
       }
 
-      if (this.businessLevel >= 4) {
+      if (this.businessLevel >= 4 || facadeStyle === 'boutique_premium') {
         const goldMat = this.pool.getStandardMaterial('prop_gold_accent', {
           color: 0xfacc15,
           metalness: 0.85,
@@ -2006,33 +2008,486 @@ export class CityRenderer3D implements ISceneRenderer {
     return tex;
   }
 
+  private buildCustomFacade(
+    facadeStyle: string,
+    w: number,
+    h: number,
+    d: number,
+    accentHex: number,
+    maxAnisotropy: number
+  ): THREE.Group {
+    const group = new THREE.Group();
+    const planterMat = this.pool.getStandardMaterial('planter', { color: 0x334155, roughness: 0.72 });
+    const foliageMat = this.pool.getStandardMaterial('foliage', { color: 0x15803d, roughness: 0.85 });
+    const planterGeo = this.pool.getGeometry('planter_geo', () => new THREE.BoxGeometry(0.85, 0.7, 0.85));
+    const shrubGeo = this.pool.getGeometry('shrub_geo', () => new THREE.DodecahedronGeometry(0.52, 1));
+
+    if (facadeStyle === 'vidro_executivo') {
+      const steelMat = this.pool.getStandardMaterial('facade_exec_steel', {
+        color: 0x1e293b,
+        metalness: 0.82,
+        roughness: 0.22,
+      });
+      const canopyGlassMat = this.pool.getStandardMaterial('facade_exec_glass', {
+        color: 0x38bdf8,
+        metalness: 0.2,
+        roughness: 0.12,
+        transparent: true,
+        opacity: 0.58,
+      });
+      // Marquise arquitetônica plana em aço escovado + vidro azulado
+      const frame = new THREE.Mesh(
+        this.pool.getGeometry('facade_exec_canopy_frame', () => new THREE.BoxGeometry(w - 0.4, 0.22, 1.85)),
+        steelMat
+      );
+      frame.position.set(0, 4.18, d / 2 + 0.92);
+      group.add(frame);
+
+      const glassBlade = new THREE.Mesh(
+        this.pool.getGeometry('facade_exec_canopy_glass', () => new THREE.BoxGeometry(w - 0.8, 0.08, 1.65)),
+        canopyGlassMat
+      );
+      glassBlade.position.set(0, 4.3, d / 2 + 0.92);
+      group.add(glassBlade);
+
+      // Brises verticais metálicos nas laterais da fachada
+      const finGeo = this.pool.getGeometry('facade_exec_fin', () => new THREE.BoxGeometry(0.14, h - 0.3, 0.36));
+      for (const fx of [-w / 2 + 0.45, -w / 2 + 0.95, w / 2 - 0.95, w / 2 - 0.45]) {
+        const fin = new THREE.Mesh(finGeo, steelMat);
+        fin.position.set(fx, h / 2, d / 2 + 0.28);
+        group.add(fin);
+      }
+
+      // Floreiras minimalistas em concreto claro
+      const stoneMat = this.pool.getStandardMaterial('facade_exec_stone', { color: 0xcbd5e1, roughness: 0.45 });
+      for (const px of [-4.7, 4.7]) {
+        const p = new THREE.Mesh(planterGeo, stoneMat);
+        p.position.set(px, 0.45, d / 2 + 0.68);
+        const s = new THREE.Mesh(shrubGeo, foliageMat);
+        s.scale.set(0.85, 1.15, 0.85);
+        s.position.set(px, 1.05, d / 2 + 0.68);
+        group.add(p, s);
+      }
+      return group;
+    }
+
+    if (facadeStyle === 'industrial_urbano') {
+      const ironMat = this.pool.getStandardMaterial('facade_ind_iron', {
+        color: 0x18181b,
+        metalness: 0.72,
+        roughness: 0.55,
+      });
+      const rustAccentMat = this.pool.getStandardMaterial('facade_ind_copper', {
+        color: 0xc2410c,
+        metalness: 0.48,
+        roughness: 0.42,
+      });
+      const warmBulbMat = this.pool.getStandardMaterial('facade_ind_bulb', {
+        color: 0xfef3c7,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.95,
+        roughness: 0.2,
+      });
+
+      // Marquise industrial inclinada escura + tirantes metálicos
+      const roof = new THREE.Mesh(
+        this.pool.getGeometry('facade_ind_canopy', () => new THREE.BoxGeometry(w - 0.5, 0.16, 1.9)),
+        ironMat
+      );
+      roof.position.set(0, 4.22, d / 2 + 0.9);
+      roof.rotation.x = 0.18;
+      group.add(roof);
+
+      const beamGeo = this.pool.getGeometry('facade_ind_beam', () => new THREE.BoxGeometry(0.32, h + 0.2, 0.34));
+      for (const bx of [-w / 2 + 0.2, w / 2 - 0.2]) {
+        const beam = new THREE.Mesh(beamGeo, ironMat);
+        beam.position.set(bx, h / 2, d / 2 + 0.22);
+        group.add(beam);
+      }
+
+      // Barra horizontal de cobre + 4 lâmpadas Edison pendentes
+      const bar = new THREE.Mesh(
+        this.pool.getGeometry('facade_ind_bar', () => new THREE.BoxGeometry(w - 1.2, 0.1, 0.1)),
+        rustAccentMat
+      );
+      bar.position.set(0, 3.88, d / 2 + 1.55);
+      group.add(bar);
+
+      const bulbGeo = this.pool.getGeometry('facade_ind_bulb_geo', () => new THREE.SphereGeometry(0.14, 10, 8));
+      for (const lx of [-3.8, -1.4, 1.4, 3.8]) {
+        const bulb = new THREE.Mesh(bulbGeo, warmBulbMat);
+        bulb.position.set(lx, 3.72, d / 2 + 1.55);
+        group.add(bulb);
+      }
+
+      for (const px of [-4.6, 4.6]) {
+        const barrel = new THREE.Mesh(
+          this.pool.getGeometry('facade_ind_barrel', () => new THREE.CylinderGeometry(0.42, 0.42, 0.8, 12)),
+          ironMat
+        );
+        barrel.position.set(px, 0.5, d / 2 + 0.65);
+        const shrub = new THREE.Mesh(shrubGeo, foliageMat);
+        shrub.position.set(px, 1.1, d / 2 + 0.65);
+        group.add(barrel, shrub);
+      }
+      return group;
+    }
+
+    if (facadeStyle === 'boutique_premium') {
+      const darkMarbleMat = this.pool.getStandardMaterial('facade_lux_marble', {
+        color: 0x0f172a,
+        metalness: 0.35,
+        roughness: 0.2,
+      });
+      const brassMat = this.pool.getStandardMaterial('facade_lux_brass', {
+        color: 0xfacc15,
+        metalness: 0.88,
+        roughness: 0.18,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.22,
+      });
+
+      // Marquise em mármore escuro com friso dourado
+      const canopy = new THREE.Mesh(
+        this.pool.getGeometry('facade_lux_canopy', () => new THREE.BoxGeometry(w - 0.5, 0.34, 1.75)),
+        darkMarbleMat
+      );
+      canopy.position.set(0, 4.24, d / 2 + 0.85);
+      group.add(canopy);
+
+      const goldLip = new THREE.Mesh(
+        this.pool.getGeometry('facade_lux_lip', () => new THREE.BoxGeometry(w - 0.42, 0.09, 1.82)),
+        brassMat
+      );
+      goldLip.position.set(0, 4.07, d / 2 + 0.86);
+      group.add(goldLip);
+
+      // Pilastras clássicas douradas ladeando a porta principal
+      const pilasterGeo = this.pool.getGeometry('facade_lux_pilaster', () => new THREE.BoxGeometry(0.24, 3.8, 0.28));
+      for (const px of [-1.62, 1.62]) {
+        const pil = new THREE.Mesh(pilasterGeo, brassMat);
+        pil.position.set(px, 2.0, d / 2 + 0.2);
+        group.add(pil);
+      }
+
+      // Cornija ornamental no topo
+      const crown = new THREE.Mesh(
+        this.pool.getGeometry('facade_lux_crown', () => new THREE.BoxGeometry(w + 0.35, 0.28, 0.55)),
+        darkMarbleMat
+      );
+      crown.position.set(0, h + 0.05, d / 2 + 0.18);
+      group.add(crown);
+
+      // Vasos boutique com faixa dourada
+      const bandGeo = this.pool.getGeometry('facade_lux_band', () => new THREE.BoxGeometry(0.9, 0.12, 0.9));
+      for (const px of [-4.6, 4.6]) {
+        const p = new THREE.Mesh(planterGeo, darkMarbleMat);
+        p.position.set(px, 0.5, d / 2 + 0.68);
+        const band = new THREE.Mesh(bandGeo, brassMat);
+        band.position.set(px, 0.68, d / 2 + 0.68);
+        const shrub = new THREE.Mesh(shrubGeo, foliageMat);
+        shrub.position.set(px, 1.12, d / 2 + 0.68);
+        group.add(p, band, shrub);
+      }
+      return group;
+    }
+
+    // Padrão: Clássica de Bairro (toldo listrado + jardineiras)
+    const awning = this.createAwning(w - 0.8, 2.2, maxAnisotropy);
+    awning.position.set(0, 4.15, d / 2 + 1.05);
+    group.add(awning);
+
+    // Sutil friso de destaque sob o toldo
+    const accentTrim = new THREE.Mesh(
+      this.pool.getGeometry('facade_classic_trim', () => new THREE.BoxGeometry(w - 0.9, 0.08, 0.1)),
+      this.pool.getStandardMaterial(`facade_classic_trim_mat_${accentHex}`, {
+        color: accentHex,
+        roughness: 0.4,
+      })
+    );
+    accentTrim.position.set(0, 4.35, d / 2 + 0.22);
+    group.add(accentTrim);
+
+    for (const px of [-4.6, 4.6]) {
+      const planter = new THREE.Mesh(planterGeo, planterMat);
+      planter.position.set(px, 0.5, d / 2 + 0.65);
+      const shrub = new THREE.Mesh(shrubGeo, foliageMat);
+      shrub.position.set(px, 1.05, d / 2 + 0.65);
+      group.add(planter, shrub);
+    }
+
+    return group;
+  }
+
+  private buildWindowShowcase(showcaseStyle: string, accentHex: number, d: number): THREE.Group {
+    const group = new THREE.Group();
+    const zBase = d / 2 - 0.92;
+
+    for (const wx of [-3.2, 3.2]) {
+      if (showcaseStyle === 'vitrine_ofertas') {
+        const riserWhite = this.pool.getStandardMaterial('show_offer_white', { color: 0xf8fafc, roughness: 0.35 });
+        const promoMat = this.pool.getStandardMaterial('show_offer_promo', {
+          color: 0xf43f5e,
+          emissive: 0xe11d48,
+          emissiveIntensity: 0.35,
+          roughness: 0.3,
+        });
+        const accentMat = this.pool.getStandardMaterial(`show_offer_acc_${accentHex}`, {
+          color: accentHex,
+          roughness: 0.35,
+        });
+        const step1 = new THREE.Mesh(
+          this.pool.getGeometry('show_offer_s1', () => new THREE.BoxGeometry(2.3, 0.45, 0.72)),
+          riserWhite
+        );
+        step1.position.set(wx, 0.44, zBase);
+        const cubeL = new THREE.Mesh(
+          this.pool.getGeometry('show_offer_c1', () => new THREE.BoxGeometry(0.58, 0.62, 0.52)),
+          promoMat
+        );
+        cubeL.position.set(wx - 0.68, 0.98, zBase);
+        const cubeC = new THREE.Mesh(
+          this.pool.getGeometry('show_offer_c2', () => new THREE.BoxGeometry(0.64, 0.92, 0.52)),
+          accentMat
+        );
+        cubeC.position.set(wx, 1.12, zBase);
+        const cubeR = new THREE.Mesh(
+          this.pool.getGeometry('show_offer_c3', () => new THREE.BoxGeometry(0.56, 0.52, 0.52)),
+          promoMat
+        );
+        cubeR.position.set(wx + 0.68, 0.92, zBase);
+        const tag = new THREE.Mesh(
+          this.pool.getGeometry('show_offer_tag', () => new THREE.BoxGeometry(1.1, 0.32, 0.08)),
+          promoMat
+        );
+        tag.position.set(wx, 1.88, zBase + 0.12);
+        group.add(step1, cubeL, cubeC, cubeR, tag);
+      } else if (showcaseStyle === 'vitrine_tech') {
+        const darkMat = this.pool.getStandardMaterial('show_tech_dark', {
+          color: 0x0f172a,
+          metalness: 0.65,
+          roughness: 0.25,
+        });
+        const screenMat = this.pool.getStandardMaterial('show_tech_screen', {
+          color: 0x38bdf8,
+          emissive: 0x0ea5e9,
+          emissiveIntensity: 0.85,
+          roughness: 0.15,
+        });
+        const base = new THREE.Mesh(
+          this.pool.getGeometry('show_tech_base', () => new THREE.BoxGeometry(2.4, 0.26, 0.74)),
+          darkMat
+        );
+        base.position.set(wx, 0.34, zBase);
+        const totemL = new THREE.Mesh(
+          this.pool.getGeometry('show_tech_totem', () => new THREE.BoxGeometry(0.74, 1.65, 0.16)),
+          darkMat
+        );
+        totemL.position.set(wx - 0.52, 1.3, zBase);
+        const scrL = new THREE.Mesh(
+          this.pool.getGeometry('show_tech_scr', () => new THREE.BoxGeometry(0.6, 1.32, 0.06)),
+          screenMat
+        );
+        scrL.position.set(wx - 0.52, 1.32, zBase + 0.08);
+        const totemR = new THREE.Mesh(
+          this.pool.getGeometry('show_tech_totem_sm', () => new THREE.BoxGeometry(0.7, 1.25, 0.16)),
+          darkMat
+        );
+        totemR.position.set(wx + 0.55, 1.1, zBase);
+        const scrR = new THREE.Mesh(
+          this.pool.getGeometry('show_tech_scr_sm', () => new THREE.BoxGeometry(0.56, 0.96, 0.06)),
+          screenMat
+        );
+        scrR.position.set(wx + 0.55, 1.12, zBase + 0.08);
+        group.add(base, totemL, scrL, totemR, scrR);
+      } else if (showcaseStyle === 'vitrine_familia') {
+        const woodMat = this.pool.getStandardMaterial('show_fam_wood', {
+          color: 0xb45309,
+          roughness: 0.65,
+        });
+        const leafMat = this.pool.getStandardMaterial('show_fam_leaf', { color: 0x16a34a, roughness: 0.78 });
+        const lampMat = this.pool.getStandardMaterial('show_fam_lamp', {
+          color: 0xfef3c7,
+          emissive: 0xf59e0b,
+          emissiveIntensity: 0.75,
+          roughness: 0.3,
+        });
+        const tableTop = new THREE.Mesh(
+          this.pool.getGeometry('show_fam_top', () => new THREE.BoxGeometry(2.3, 0.12, 0.78)),
+          woodMat
+        );
+        tableTop.position.set(wx, 1.02, zBase);
+        const legGeo = this.pool.getGeometry('show_fam_leg', () => new THREE.BoxGeometry(0.1, 0.8, 0.1));
+        for (const lx of [-0.95, 0.95]) {
+          const leg = new THREE.Mesh(legGeo, woodMat);
+          leg.position.set(wx + lx, 0.6, zBase);
+          group.add(leg);
+        }
+        const pot = new THREE.Mesh(
+          this.pool.getGeometry('show_fam_pot', () => new THREE.CylinderGeometry(0.2, 0.15, 0.28, 10)),
+          this.pool.getStandardMaterial('show_fam_terra', { color: 0xd97706, roughness: 0.72 })
+        );
+        pot.position.set(wx - 0.65, 1.22, zBase);
+        const bush = new THREE.Mesh(
+          this.pool.getGeometry('show_fam_bush', () => new THREE.DodecahedronGeometry(0.28, 1)),
+          leafMat
+        );
+        bush.position.set(wx - 0.65, 1.5, zBase);
+        const lampShade = new THREE.Mesh(
+          this.pool.getGeometry('show_fam_shade', () => new THREE.CylinderGeometry(0.16, 0.28, 0.38, 12)),
+          lampMat
+        );
+        lampShade.position.set(wx + 0.55, 1.48, zBase);
+        const lampStem = new THREE.Mesh(
+          this.pool.getGeometry('show_fam_stem', () => new THREE.CylinderGeometry(0.05, 0.08, 0.34, 8)),
+          woodMat
+        );
+        lampStem.position.set(wx + 0.55, 1.22, zBase);
+        group.add(tableTop, pot, bush, lampStem, lampShade);
+      } else if (showcaseStyle === 'vitrine_luxo') {
+        const marbleMat = this.pool.getStandardMaterial('show_lux_marble', {
+          color: 0xf8fafc,
+          roughness: 0.16,
+          metalness: 0.15,
+        });
+        const goldMat = this.pool.getStandardMaterial('show_lux_gold', {
+          color: 0xfacc15,
+          metalness: 0.9,
+          roughness: 0.18,
+          emissive: 0xd97706,
+          emissiveIntensity: 0.25,
+        });
+        const gemMat = this.pool.getStandardMaterial(`show_lux_gem_${accentHex}`, {
+          color: accentHex,
+          emissive: accentHex,
+          emissiveIntensity: 0.55,
+          metalness: 0.3,
+          roughness: 0.1,
+        });
+        const ped = new THREE.Mesh(
+          this.pool.getGeometry('show_lux_ped', () => new THREE.CylinderGeometry(0.48, 0.56, 1.05, 14)),
+          marbleMat
+        );
+        ped.position.set(wx, 0.74, zBase);
+        const ring = new THREE.Mesh(
+          this.pool.getGeometry('show_lux_ring', () => new THREE.TorusGeometry(0.68, 0.05, 10, 24)),
+          goldMat
+        );
+        ring.position.set(wx, 1.72, zBase);
+        const gem = new THREE.Mesh(
+          this.pool.getGeometry('show_lux_gem_geo', () => new THREE.OctahedronGeometry(0.28, 0)),
+          gemMat
+        );
+        gem.position.set(wx, 1.62, zBase);
+        group.add(ped, ring, gem);
+      }
+    }
+
+    return group;
+  }
+
   private createSignboard(
     w: number,
     h: number,
     z: number,
     y: number,
-    maxAnisotropy: number
-  ): THREE.Mesh {
+    maxAnisotropy: number,
+    signageStyle = 'padrao',
+    accentHex?: number,
+    accentCss?: string
+  ): THREE.Group {
+    const group = new THREE.Group();
     const theme = ENTERPRISE_THEME[this.chosenEnterpriseId] ?? ENTERPRISE_THEME.grafica;
+    const resolvedHex = accentHex ?? theme.hex;
+    const resolvedCss = accentCss ?? theme.css;
+
     const canvas = document.createElement('canvas');
     canvas.width = 1024;
     canvas.height = 256;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      ctx.fillStyle = '#090d16';
-      ctx.fillRect(0, 0, 1024, 256);
-      ctx.strokeStyle = this.businessLevel >= 4 ? '#facc15' : theme.css;
-      ctx.lineWidth = 12;
-      ctx.strokeRect(10, 10, 1004, 236);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 64px "Plus Jakarta Sans", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(this.businessName.slice(0, 26).toUpperCase(), 512, this.businessLevel >= 2 ? 108 : 128);
-      if (this.businessLevel >= 2) {
-        ctx.fillStyle = this.businessLevel >= 4 ? '#facc15' : theme.css;
-        ctx.font = 'bold 34px "Plus Jakarta Sans", sans-serif';
-        ctx.fillText('★'.repeat(this.businessLevel), 512, 188);
+      if (signageStyle === 'madeira_artesanal') {
+        ctx.fillStyle = '#451a03';
+        ctx.fillRect(0, 0, 1024, 256);
+        // Ripas de madeira horizontais sutis
+        ctx.fillStyle = '#78350f';
+        for (let row = 0; row < 256; row += 32) {
+          ctx.fillRect(0, row, 1024, 26);
+        }
+        ctx.strokeStyle = '#fde68a';
+        ctx.lineWidth = 10;
+        ctx.strokeRect(14, 14, 996, 228);
+        ctx.fillStyle = '#fffbeb';
+        ctx.font = 'bold 62px Georgia, serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(this.businessName.slice(0, 24), 512, 114);
+        ctx.fillStyle = '#fcd34d';
+        ctx.font = '600 28px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText('ATENDIMENTO ARTESANAL & FAMÍLIA', 512, 186);
+      } else if (signageStyle === 'neon_urbano') {
+        ctx.fillStyle = '#050814';
+        ctx.fillRect(0, 0, 1024, 256);
+        ctx.strokeStyle = '#22d3ee';
+        ctx.lineWidth = 14;
+        ctx.strokeRect(12, 12, 1000, 232);
+        ctx.strokeStyle = '#f43f5e';
+        ctx.lineWidth = 5;
+        ctx.strokeRect(28, 28, 968, 200);
+        ctx.fillStyle = '#ecfeff';
+        ctx.font = '900 66px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(this.businessName.slice(0, 24).toUpperCase(), 512, 112);
+        ctx.fillStyle = '#22d3ee';
+        ctx.font = 'bold 28px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText('ABERTO · NEON STUDIO', 512, 184);
+      } else if (signageStyle === 'letras_caixa_ouro') {
+        ctx.fillStyle = '#0b1120';
+        ctx.fillRect(0, 0, 1024, 256);
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 14;
+        ctx.strokeRect(12, 12, 1000, 232);
+        ctx.fillStyle = '#fde047';
+        ctx.font = '800 62px Georgia, serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(this.businessName.slice(0, 24).toUpperCase(), 512, 110);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = '600 26px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText('★'.repeat(Math.max(3, this.businessLevel)) + '  PREMIUM', 512, 186);
+      } else if (signageStyle === 'painel_led_digital') {
+        ctx.fillStyle = '#020617';
+        ctx.fillRect(0, 0, 1024, 256);
+        ctx.fillStyle = '#064e3b';
+        ctx.fillRect(16, 174, 992, 62);
+        ctx.strokeStyle = '#10b981';
+        ctx.lineWidth = 10;
+        ctx.strokeRect(10, 10, 1004, 236);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 64px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(this.businessName.slice(0, 24).toUpperCase(), 512, 96);
+        ctx.fillStyle = '#6ee7b7';
+        ctx.font = 'bold 28px monospace';
+        ctx.fillText('OFERTAS DO DIA · QUALIDADE GARANTIDA', 512, 206);
+      } else {
+        ctx.fillStyle = '#090d16';
+        ctx.fillRect(0, 0, 1024, 256);
+        ctx.strokeStyle = this.businessLevel >= 4 ? '#facc15' : resolvedCss;
+        ctx.lineWidth = 12;
+        ctx.strokeRect(10, 10, 1004, 236);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 64px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(this.businessName.slice(0, 26).toUpperCase(), 512, this.businessLevel >= 2 ? 108 : 128);
+        if (this.businessLevel >= 2) {
+          ctx.fillStyle = this.businessLevel >= 4 ? '#facc15' : resolvedCss;
+          ctx.font = 'bold 34px "Plus Jakarta Sans", sans-serif';
+          ctx.fillText('★'.repeat(this.businessLevel), 512, 188);
+        }
       }
     }
 
@@ -2040,17 +2495,77 @@ export class CityRenderer3D implements ISceneRenderer {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = Math.max(1, maxAnisotropy);
 
+    const emissiveHex =
+      signageStyle === 'neon_urbano'
+        ? 0x22d3ee
+        : signageStyle === 'letras_caixa_ouro'
+        ? 0xfacc15
+        : signageStyle === 'painel_led_digital'
+        ? 0x10b981
+        : signageStyle === 'madeira_artesanal'
+        ? 0xd97706
+        : this.businessLevel >= 4
+        ? 0xfacc15
+        : resolvedHex;
+
+    const emissiveIntensity =
+      signageStyle === 'neon_urbano'
+        ? 0.9
+        : signageStyle === 'painel_led_digital'
+        ? 0.78
+        : signageStyle === 'madeira_artesanal'
+        ? 0.22
+        : 0.48 + this.businessLevel * 0.05;
+
     const signMat = new THREE.MeshStandardMaterial({
       map: tex,
-      roughness: 0.3,
-      metalness: 0.7,
-      emissive: this.businessLevel >= 4 ? 0xfacc15 : theme.hex,
-      emissiveIntensity: 0.45 + this.businessLevel * 0.05,
+      roughness: signageStyle === 'madeira_artesanal' ? 0.62 : 0.26,
+      metalness: signageStyle === 'letras_caixa_ouro' ? 0.82 : signageStyle === 'madeira_artesanal' ? 0.12 : 0.65,
+      emissive: emissiveHex,
+      emissiveIntensity,
     });
 
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.25), signMat);
-    mesh.position.set(0, y, z);
-    return mesh;
+    const boardMesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.28), signMat);
+    boardMesh.position.set(0, y, z);
+    group.add(boardMesh);
+
+    // Detalhes arquitetônicos 3D específicos por estilo de letreiro
+    if (signageStyle === 'letras_caixa_ouro') {
+      const spotMat = this.pool.getStandardMaterial('sign_gold_spot', {
+        color: 0xfacc15,
+        metalness: 0.88,
+        roughness: 0.2,
+      });
+      const spotGeo = this.pool.getGeometry('sign_spot_geo', () => new THREE.CylinderGeometry(0.08, 0.12, 0.36, 10));
+      for (const sx of [-w * 0.32, 0, w * 0.32]) {
+        const lamp = new THREE.Mesh(spotGeo, spotMat);
+        lamp.position.set(sx, y + h / 2 + 0.18, z + 0.24);
+        lamp.rotation.x = Math.PI / 3;
+        group.add(lamp);
+      }
+    } else if (signageStyle === 'neon_urbano') {
+      const tubeMat = this.pool.getBasicMaterial('sign_neon_tube', { color: 0x22d3ee });
+      const sideBarGeo = this.pool.getGeometry('sign_neon_side', () => new THREE.BoxGeometry(0.1, h + 0.12, 0.1));
+      for (const sx of [-w / 2 - 0.12, w / 2 + 0.12]) {
+        const bar = new THREE.Mesh(sideBarGeo, tubeMat);
+        bar.position.set(sx, y, z + 0.12);
+        group.add(bar);
+      }
+    } else if (signageStyle === 'madeira_artesanal') {
+      const sconceMat = this.pool.getStandardMaterial('sign_wood_sconce', {
+        color: 0xfef3c7,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.85,
+      });
+      const sconceGeo = this.pool.getGeometry('sign_sconce_geo', () => new THREE.SphereGeometry(0.16, 10, 8));
+      for (const sx of [-w / 2 - 0.24, w / 2 + 0.24]) {
+        const sconce = new THREE.Mesh(sconceGeo, sconceMat);
+        sconce.position.set(sx, y, z + 0.1);
+        group.add(sconce);
+      }
+    }
+
+    return group;
   }
 
   private buildDebrisPiles() {

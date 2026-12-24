@@ -107,6 +107,14 @@ const OwnedBranchSchema = z.object({
   id: z.string().min(1),
   tier: z.union([z.literal(1), z.literal(2), z.literal(3)]),
   openedOnDay: z.number().int().positive(),
+  operationFocus: z.enum(['padrao', 'foco_lucro', 'foco_mercado']).optional(),
+});
+
+const OwnedFranchiseSchema = z.object({
+  id: z.string().min(1),
+  openedOnDay: z.number().int().positive(),
+  royaltyPolicy: z.enum(['expansao', 'padrao', 'maximo']),
+  supportLevel: z.union([z.literal(1), z.literal(2), z.literal(3)]),
 });
 
 const ShopCustomizationSchema = z.object({
@@ -114,6 +122,15 @@ const ShopCustomizationSchema = z.object({
   accentColor: z.enum(['segmento', 'esmeralda', 'dourado', 'azul_ceo', 'coral', 'violeta']),
   lightingMood: z.enum(['natural', 'quente', 'galeria', 'neon']),
   floorFinish: z.enum(['padrao', 'marmore', 'madeira', 'cimento']),
+  facadeStyle: z
+    .enum(['classica', 'vidro_executivo', 'industrial_urbano', 'boutique_premium'])
+    .optional(),
+  signageStyle: z
+    .enum(['padrao', 'neon_urbano', 'letras_caixa_ouro', 'painel_led_digital', 'madeira_artesanal'])
+    .optional(),
+  showcaseStyle: z
+    .enum(['padrao', 'vitrine_ofertas', 'vitrine_tech', 'vitrine_familia', 'vitrine_luxo'])
+    .optional(),
 });
 
 const StatsSchema = z.object({
@@ -154,6 +171,7 @@ export const GameSaveSchema = z.object({
   pricingStrategy: z.enum(['economico', 'equilibrado', 'premium']).optional(),
   suppliesStock: z.number().int().nonnegative().optional(),
   ownedBranches: z.array(OwnedBranchSchema).optional(),
+  ownedFranchises: z.array(OwnedFranchiseSchema).optional(),
   claimedCampaignChapterIds: z.array(z.string()).optional(),
   shopCustomization: ShopCustomizationSchema.optional(),
   activeOrders: z.array(CustomerOrderSchema),
@@ -306,6 +324,12 @@ export function migrateAndValidateSave(raw: unknown): GameSaveData {
     ownedBranches: Array.isArray(obj.ownedBranches)
       ? obj.ownedBranches
           .map((b) => OwnedBranchSchema.safeParse(b))
+          .filter((r) => r.success)
+          .map((r) => r.data)
+      : undefined,
+    ownedFranchises: Array.isArray(obj.ownedFranchises)
+      ? obj.ownedFranchises
+          .map((f) => OwnedFranchiseSchema.safeParse(f))
           .filter((r) => r.success)
           .map((r) => r.data)
       : undefined,

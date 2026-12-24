@@ -11,29 +11,27 @@ import {
   Package,
   Trophy,
   CheckCircle2,
-  Lock,
-  ArrowUpCircle,
   Tag,
   ShieldCheck,
   Sparkles,
-  MapPin,
 } from 'lucide-react';
 import {
   BranchDefinition,
+  BranchOperationFocus,
   CampaignChapter,
   DailyEvent,
+  FranchiseRoyaltyPolicy,
+  FranchiseTerritoryDefinition,
   GameSaveData,
   PricingStrategy,
   SupplyPack,
 } from '../types/game';
-import { BusinessBonuses } from '../game/economy';
+import { BusinessBonuses, computeSkillBonuses } from '../game/economy';
 import {
   BRANCH_CATALOG,
   CAMPAIGN_CHAPTERS,
   computeMarketShare,
-  computeTotalDailyBranchIncome,
-  getBranchDailyProfit,
-  getBranchUpgradeCost,
+  FRANCHISE_CATALOG,
   getEffectiveSupplyPackCost,
   isCampaignChapterCompleted,
   PRICING_STRATEGIES,
@@ -42,6 +40,7 @@ import {
 } from '../game/expansion';
 import { formatBRL } from '../game/money';
 import { sound } from '../services/audio';
+import { CityNetworkManager } from './CityNetworkManager';
 
 type ExpansionTab = 'branches' | 'market' | 'stock' | 'campaign';
 
@@ -53,6 +52,12 @@ interface ExpansionModalProps {
   onClose: () => void;
   onOpenBranch: (branch: BranchDefinition) => void;
   onUpgradeBranch: (branch: BranchDefinition) => void;
+  onSetBranchFocus: (branchId: string, focus: BranchOperationFocus) => void;
+  onOpenFranchise: (franchise: FranchiseTerritoryDefinition) => void;
+  onUpgradeFranchiseSupport: (franchise: FranchiseTerritoryDefinition) => void;
+  onSetFranchisePolicy: (franchiseId: string, policy: FranchiseRoyaltyPolicy) => void;
+  onLocateInCity?: (x: number, z: number) => void;
+  onOpenStorefrontStudio?: () => void;
   onChangePricing: (strategy: PricingStrategy) => void;
   onBuySupplies: (pack: SupplyPack, effectiveCost: number) => void;
   onClaimCampaignChapter: (chapter: CampaignChapter) => void;
@@ -66,6 +71,12 @@ export const ExpansionModal: React.FC<ExpansionModalProps> = ({
   onClose,
   onOpenBranch,
   onUpgradeBranch,
+  onSetBranchFocus,
+  onOpenFranchise,
+  onUpgradeFranchiseSupport,
+  onSetFranchisePolicy,
+  onLocateInCity,
+  onOpenStorefrontStudio,
   onChangePricing,
   onBuySupplies,
   onClaimCampaignChapter,
@@ -73,9 +84,13 @@ export const ExpansionModal: React.FC<ExpansionModalProps> = ({
   const [activeTab, setActiveTab] = useState<ExpansionTab>(initialTab);
 
   const ownedBranches = gameData.ownedBranches ?? [];
-  const totalBranchDailyIncome = useMemo(
-    () => computeTotalDailyBranchIncome(ownedBranches),
-    [ownedBranches]
+  const ownedFranchises = gameData.ownedFranchises ?? [];
+  const totalNetworkUnits = ownedBranches.length + ownedFranchises.length;
+  const maxNetworkUnits = BRANCH_CATALOG.length + FRANCHISE_CATALOG.length;
+
+  const skillFranchiseRoyalties = useMemo(
+    () => computeSkillBonuses(gameData.unlockedSkills).dailyFranchiseRoyalties,
+    [gameData.unlockedSkills]
   );
   const market = useMemo(() => computeMarketShare(gameData), [gameData]);
   const activePricing = gameData.pricingStrategy ?? 'equilibrado';
@@ -95,7 +110,7 @@ export const ExpansionModal: React.FC<ExpansionModalProps> = ({
   const tabs: Array<{ id: ExpansionTab; label: string; icon: React.ReactNode; badge?: number }> = [
     {
       id: 'branches',
-      label: `Filiais (${ownedBranches.length}/${BRANCH_CATALOG.length})`,
+      label: `Rede Cidade (${totalNetworkUnits}/${maxNetworkUnits})`,
       icon: <Building2 className="w-3.5 h-3.5" />,
     },
     {
@@ -118,16 +133,16 @@ export const ExpansionModal: React.FC<ExpansionModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-3 sm:p-6">
-      <div className="w-full max-w-5xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
+      <div className="w-full max-w-6xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
         {/* Cabeçalho */}
         <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-slate-800 bg-slate-950/80">
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
               <Building2 className="w-4 h-4" />
-              <span>EXPANSÃO COMERCIAL, MERCADO & CAMPANHA</span>
+              <span>REDE DE FILIAIS, FRANQUIAS, MERCADO & CAMPANHA</span>
             </div>
             <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
-              Central de Crescimento do Império
+              Central de Expansão da Cidade
             </h2>
           </div>
 
@@ -184,157 +199,21 @@ export const ExpansionModal: React.FC<ExpansionModalProps> = ({
 
         {/* Conteúdo das Abas */}
         <div className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-5">
-          {/* ABA 1: FILIAIS COMERCIAIS */}
+          {/* ABA 1: PAINEL AVANÇADO DE FILIAIS & FRANQUIAS NA CIDADE */}
           {activeTab === 'branches' && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
-                  <span className="text-[11px] text-slate-400 block">Filiais Operando</span>
-                  <strong className="text-lg font-extrabold text-white font-mono-numbers">
-                    {ownedBranches.length} / {BRANCH_CATALOG.length}
-                  </strong>
-                </div>
-                <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
-                  <span className="text-[11px] text-slate-400 block">Lucro Líquido / Dia das Filiais</span>
-                  <strong className="text-lg font-extrabold text-emerald-400 font-mono-numbers">
-                    +{formatBRL(totalBranchDailyIncome)}/dia
-                  </strong>
-                </div>
-                <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
-                  <span className="text-[11px] text-slate-400 block">Ranking no Bairro</span>
-                  <strong className="text-lg font-extrabold text-amber-300 font-mono-numbers">
-                    #{market.playerRank} · {market.playerSharePercent}% share
-                  </strong>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {BRANCH_CATALOG.map((branch) => {
-                  const owned = ownedBranches.find((b) => b.id === branch.id);
-                  const meetsStage = gameData.currentStageId >= branch.minStageId;
-                  const meetsLevel = (gameData.businessLevel || 1) >= branch.minBusinessLevel;
-                  const meetsBranches = ownedBranches.length >= branch.minOwnedBranches;
-                  const unlocked = meetsStage && meetsLevel && meetsBranches;
-                  const canAffordOpen = gameData.money >= branch.openCost;
-
-                  const upgradeCost = owned ? getBranchUpgradeCost(branch, owned.tier) : 0;
-                  const canAffordUpgrade = owned ? owned.tier < 3 && gameData.money >= upgradeCost : false;
-                  const currentDailyProfit = owned
-                    ? getBranchDailyProfit(branch, owned.tier)
-                    : branch.baseDailyNetProfit;
-                  const nextTierProfit =
-                    owned && owned.tier < 3
-                      ? getBranchDailyProfit(branch, (owned.tier + 1) as 2 | 3)
-                      : null;
-
-                  return (
-                    <div
-                      key={branch.id}
-                      className={`p-4 rounded-xl border flex flex-col justify-between gap-3 ${
-                        owned
-                          ? 'bg-emerald-950/20 border-emerald-700/60'
-                          : unlocked
-                          ? 'bg-slate-950 border-slate-800'
-                          : 'bg-slate-950/60 border-slate-800/70 opacity-85'
-                      }`}
-                    >
-                      <div className="space-y-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="flex items-center gap-1.5 text-[11px] text-sky-400 font-semibold">
-                              <MapPin className="w-3.5 h-3.5" />
-                              <span>{branch.district}</span>
-                            </div>
-                            <h3 className="text-sm font-bold text-white mt-0.5">{branch.name}</h3>
-                          </div>
-
-                          {owned ? (
-                            <span className="px-2 py-0.5 rounded bg-emerald-600/25 border border-emerald-500/50 text-[10px] font-bold text-emerald-300 shrink-0">
-                              Nível {owned.tier}/3
-                            </span>
-                          ) : unlocked ? (
-                            <span className="px-2 py-0.5 rounded bg-slate-800 text-[10px] font-bold text-slate-300 shrink-0">
-                              Disponível
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-semibold text-slate-400 flex items-center gap-1 shrink-0">
-                              <Lock className="w-3 h-3" />
-                              Bloqueada
-                            </span>
-                          )}
-                        </div>
-
-                        <p className="text-xs text-slate-400 leading-relaxed">{branch.description}</p>
-
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] pt-1">
-                          <span className="text-emerald-400 font-bold font-mono-numbers">
-                            +{formatBRL(currentDailyProfit)}/dia
-                          </span>
-                          <span className="text-slate-600">·</span>
-                          <span className="text-sky-300 font-semibold">
-                            +{branch.marketPowerBonus} força de mercado
-                          </span>
-                        </div>
-                      </div>
-
-                      {!owned ? (
-                        <div className="pt-2 border-t border-slate-800/80 space-y-2">
-                          {!unlocked && (
-                            <div className="text-[11px] text-amber-300/90">
-                              Requisitos: Estágio {branch.minStageId}
-                              {branch.minBusinessLevel > 1
-                                ? ` · Empresa Nv.${branch.minBusinessLevel}`
-                                : ''}
-                              {branch.minOwnedBranches > 0
-                                ? ` · ${branch.minOwnedBranches} filial(is) ativa(s)`
-                                : ''}
-                            </div>
-                          )}
-                          <button
-                            type="button"
-                            disabled={!unlocked || !canAffordOpen}
-                            onClick={() => {
-                              sound.playStageUpgrade();
-                              onOpenBranch(branch);
-                            }}
-                            className="w-full py-2.5 px-4 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white transition-colors cursor-pointer disabled:cursor-not-allowed flex items-center justify-between"
-                          >
-                            <span>Abrir Filial</span>
-                            <span className="font-mono-numbers">{formatBRL(branch.openCost)}</span>
-                          </button>
-                        </div>
-                      ) : owned.tier < 3 ? (
-                        <div className="pt-2 border-t border-emerald-900/50">
-                          <button
-                            type="button"
-                            disabled={!canAffordUpgrade}
-                            onClick={() => {
-                              sound.playStageUpgrade();
-                              onUpgradeBranch(branch);
-                            }}
-                            className="w-full py-2.5 px-4 rounded-lg text-xs font-bold bg-sky-600 hover:bg-sky-500 disabled:bg-slate-800 disabled:text-slate-500 text-white transition-colors cursor-pointer disabled:cursor-not-allowed flex items-center justify-between"
-                          >
-                            <span className="flex items-center gap-1.5">
-                              <ArrowUpCircle className="w-3.5 h-3.5" />
-                              <span>
-                                Ampliar para Nv.{owned.tier + 1} (+
-                                {formatBRL((nextTierProfit ?? 0) - currentDailyProfit)}/dia)
-                              </span>
-                            </span>
-                            <span className="font-mono-numbers">{formatBRL(upgradeCost)}</span>
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="pt-2 border-t border-emerald-900/50 flex items-center gap-1.5 text-xs font-bold text-emerald-400">
-                          <CheckCircle2 className="w-4 h-4" />
-                          <span>Filial em capacidade máxima (Nível 3)</span>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+            <CityNetworkManager
+              gameData={gameData}
+              market={market}
+              skillFranchiseRoyalties={skillFranchiseRoyalties}
+              onOpenBranch={onOpenBranch}
+              onUpgradeBranch={onUpgradeBranch}
+              onSetBranchFocus={onSetBranchFocus}
+              onOpenFranchise={onOpenFranchise}
+              onUpgradeFranchiseSupport={onUpgradeFranchiseSupport}
+              onSetFranchisePolicy={onSetFranchisePolicy}
+              onLocateInCity={onLocateInCity}
+              onOpenStorefrontStudio={onOpenStorefrontStudio}
+            />
           )}
 
           {/* ABA 2: CONCORRÊNCIA NO BAIRRO & PRECIFICAÇÃO DINÂMICA */}

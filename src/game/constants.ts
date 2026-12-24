@@ -19,8 +19,9 @@ import {
   EntrepreneurSkill,
   StaffCandidate,
   PricingStrategy,
+  ShopCustomization,
 } from '../types/game';
-import { PRICING_STRATEGIES } from './expansion';
+import { computeStorefrontAttraction, PRICING_STRATEGIES } from './expansion';
 
 export const INITIAL_MONEY = 500;
 export const INITIAL_REPUTATION = 50;
@@ -1698,11 +1699,14 @@ export function generateDailyOrders(
   unlockedSkills: string[] = [],
   hiredStaff: string[] = [],
   pricingStrategy: PricingStrategy = 'equilibrado',
-  marketDominanceBonus = 0
+  marketDominanceBonus = 0,
+  shopCustomization?: ShopCustomization
 ): CustomerOrder[] {
   const templates = CUSTOMER_ORDER_TEMPLATES[enterpriseId] || CUSTOMER_ORDER_TEMPLATES['grafica'];
   const pricing = PRICING_STRATEGIES[pricingStrategy] ?? PRICING_STRATEGIES.equilibrado;
-  const hasCorporateTraffic = purchasedUpgrades.includes('upg_mkt_trafego_pago');
+  const storefront = computeStorefrontAttraction(shopCustomization);
+  const hasCorporateTraffic =
+    purchasedUpgrades.includes('upg_mkt_trafego_pago') || storefront.unlocksCorporateEarly;
   const hasWholesale = purchasedUpgrades.includes('upg_prod_estoque_atacado');
   const hasHelper = purchasedUpgrades.includes('upg_func_ajudante');
   const hasAnnex = purchasedUpgrades.includes('upg_exp_deposito_anexo');
@@ -1724,7 +1728,7 @@ export function generateDailyOrders(
     staffSuppliesDiscount += member.suppliesDiscountRatio;
   }
 
-  // Filtrar pool: pedidos corporativos VIP mais comuns com tráfego pago ou nível >= 2
+  // Filtrar pool: pedidos corporativos VIP mais comuns com tráfego pago, fachada executiva/luxo ou nível >= 2
   const eligiblePool =
     hasCorporateTraffic || level >= 2
       ? [...templates]
@@ -1732,11 +1736,14 @@ export function generateDailyOrders(
 
   const pool = eligiblePool.length > 0 ? eligiblePool : [...templates];
 
-  // Embaralhar pool (Fisher-Yates) para evitar repetição idêntica todo dia
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
-  }
+  // Ordenação ponderada pela atração da fachada, letreiro e vitrine 3D (+ leve variedade aleatória)
+  const weightedPool = pool
+    .map((tmpl) => ({
+      tmpl,
+      sortScore: (storefront.profileScores[tmpl.customerType] ?? 30) + Math.random() * 22,
+    }))
+    .sort((a, b) => b.sortScore - a.sortScore)
+    .map((item) => item.tmpl);
 
   const baseMax = BUSINESS_LEVELS[level]?.maxDailyOrders ?? Math.min(7, Math.max(3, level + 2));
   const extraSlots =
@@ -1753,7 +1760,7 @@ export function generateDailyOrders(
   // Gera fila suficiente para preencher toda a capacidade diária (mínimo 3 pedidos)
   const maxOrders = Math.min(maxOrderCap, Math.max(3, dailyCapacity));
 
-  // Soma real do customerDemandBonus das melhorias compradas + Marketing/Franquias + Mercado + Preço
+  // Soma real do customerDemandBonus das melhorias compradas + Marketing/Franquias + Mercado + Fachada 3D + Preço
   const totalDemandBonus = purchasedUpgrades.reduce((acc, upgId) => {
     const found = BUSINESS_UPGRADES.find((u) => u.id === upgId);
     return acc + (found?.customerDemandBonus ?? 0);
@@ -1763,7 +1770,8 @@ export function generateDailyOrders(
       totalDemandBonus / 250 +
       (hasVitrineSkill ? 0.12 : 0) +
       (hasFranchiseLicenseSkill ? 0.1 : 0) +
-      marketDominanceBonus) *
+      marketDominanceBonus +
+      storefront.demandBonusRatio) *
     pricing.budgetMultiplier;
   const eventBudgetMult = activeEvent?.orderBudgetMultiplier ?? 1;
   const eventSuppliesMult = activeEvent?.suppliesCostMultiplier ?? 1;
@@ -1781,7 +1789,7 @@ export function generateDailyOrders(
   const nonce = Date.now();
 
   for (let i = 0; i < maxOrders; i++) {
-    const tmpl = pool[i % pool.length];
+    const tmpl = weightedPool[i % weightedPool.length];
     const isExtraCycle = i >= pool.length;
     const varietyFactor = isExtraCycle ? 0.94 + ((i * 7) % 13) * 0.01 : 1;
     const levelMultiplier = 1 + (level - 1) * 0.16;
