@@ -33,3 +33,11 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+@layer base {
+  button:not(:disabled) { cursor: pointer; transition: transform 0.1s, filter 0.15s; }
+  button:not(:disabled):hover { filter: brightness(1.12); }
+  button:not(:disabled):active { transform: scale(0.97); }
+  button:disabled { cursor: not-allowed; }
+  button:focus-visible { outline: 2px solid #fbbf24; outline-offset: 2px; }
+}

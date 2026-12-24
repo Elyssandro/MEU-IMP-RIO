@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { excellentStreak, streakBonus } from './game/streak';
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   ActiveLoan,
@@ -566,9 +567,24 @@ export default function App() {
   };
 
   // Conclusão de Pedido com Minigame Interativo (suporta múltiplos pedidos/dia em níveis altos)
-  const handleMinigameFinish = (result: MinigameResult) => {
+  const handleMinigameFinish = (baseResult: MinigameResult) => {
     if (!selectedOrderForMinigame) return;
     const order = selectedOrderForMinigame;
+
+    // Bônus de sequência: só quando esta entrega também é excelente
+    const bonus =
+      baseResult.band === 'excelente'
+        ? streakBonus(excellentStreak(gameData.history), baseResult.grossRevenue)
+        : 0;
+    const result: MinigameResult = {
+      ...baseResult,
+      tipAmount: addMoney(baseResult.tipAmount, bonus),
+      netProfit: addMoney(baseResult.netProfit, bonus),
+      feedbackMessage:
+        bonus > 0
+          ? `${baseResult.feedbackMessage} Bônus de sequência: +${formatBRL(bonus)}.`
+          : baseResult.feedbackMessage,
+    };
 
     const newMoney = clampNonNegativeMoney(addMoney(gameData.money, result.netProfit));
     const newRep = Math.max(0, Math.min(100, (gameData.reputation ?? 50) + result.reputationChange));
