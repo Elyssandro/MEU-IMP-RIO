@@ -5,6 +5,7 @@
 
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
+  ActiveLoan,
   GameSaveData,
   PropertyStageId,
   RestorationAction,
@@ -24,10 +25,20 @@ import {
   INITIAL_REPUTATION,
   PROPERTY_STAGES,
   ENTERPRISES,
-  BUSINESS_UPGRADES,
   generateDailyOrders,
 } from './game/constants';
-import { addMoney, clampNonNegativeMoney, subtractMoney } from './game/money';
+import {
+  calculateEarlyLoanPayoff,
+  canLevelUpBusiness,
+  computeBusinessBonuses,
+  computeDailyClosing,
+  getClaimableObjectives,
+  getDailyEventById,
+  getEffectiveJobPay,
+  getEffectiveRenovationCost,
+  rollDailyEvent,
+} from './game/economy';
+import { addMoney, clampNonNegativeMoney, formatBRL, subtractMoney } from './game/money';
 import { CURRENT_SAVE_VERSION } from './services/saveSchema';
 import {
   saveGame,
@@ -51,6 +62,7 @@ import { FutureEnterprisesModal } from './components/FutureEnterprisesModal';
 import { HelpModal } from './components/HelpModal';
 import { MinigameModal } from './components/MinigameModal';
 import { CompanyUpgradesModal } from './components/CompanyUpgradesModal';
+import { AnalyticsModal } from './components/AnalyticsModal';
 
 function createInitialGameData(
   enterpriseId: EnterpriseId = 'grafica',
@@ -75,6 +87,8 @@ function createInitialGameData(
     businessLevel: 1,
     purchasedUpgrades: [],
     activeOrders: generateDailyOrders(enterpriseId, 1, INITIAL_REPUTATION),
+    activeEventId: null,
+    ordersCompletedToday: 0,
     history: [],
     lastSavedAt: new Date().toISOString(),
     stats: {
@@ -135,14 +149,39 @@ export default function App() {
   const [showDailyPlanner, setShowDailyPlanner] = useState(false);
   const [showFutureEnterprises, setShowFutureEnterprises] = useState(false);
   const [showCompanyUpgrades, setShowCompanyUpgrades] = useState(false);
+  const [showAnalytics, setShowAnalytics] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [selectedOrderForMinigame, setSelectedOrderForMinigame] = useState<CustomerOrder | null>(null);
   const [showHelp, setShowHelp] = useState(false);
   const [daySummary, setDaySummary] = useState<DayHistoryEntry | null>(null);
   const [stageUpgradeNotification, setStageUpgradeNotification] = useState<PropertyStageInfo | undefined>(undefined);
 
+  // Toast rápido para feedback imediato
+  const [toast, setToast] = useState<{ message: string; tone: 'success' | 'info' | 'warning' } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((message: string, tone: 'success' | 'info' | 'warning' = 'success') => {
+    setToast({ message, tone });
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3400);
+  }, []);
+
   // Controle imperativo do viewport 3D/2D
   const viewportRef = useRef<SceneViewportHandle | null>(null);
+
+  // Estado derivado da economia
+  const activeEvent = useMemo(() => getDailyEventById(gameData.activeEventId), [gameData.activeEventId]);
+  const businessBonuses = useMemo(
+    () => computeBusinessBonuses(gameData.businessLevel || 1, gameData.purchasedUpgrades),
+    [gameData.businessLevel, gameData.purchasedUpgrades]
+  );
+  const claimableObjectivesCount = useMemo(() => getClaimableObjectives(gameData).length, [gameData]);
+  const levelUpAvailable = useMemo(() => canLevelUpBusiness(gameData), [gameData]);
 
   // Manter serviço de áudio sincronizado com preferências salvas
   useEffect(() => {
@@ -159,7 +198,6 @@ export default function App() {
     }
   }, []);
 
-  // Carregar slots e migrar saves legados do IndexedDB na inicialização
   useEffect(() => {
     refreshSlotsAndActive(activeSlotId);
   }, [activeSlotId, refreshSlotsAndActive]);
@@ -185,6 +223,7 @@ export default function App() {
         setShowDailyPlanner(false);
         setShowFutureEnterprises(false);
         setShowCompanyUpgrades(false);
+        setShowAnalytics(false);
         setShowSettings(false);
         setShowHelp(false);
         return;
@@ -209,6 +248,50 @@ export default function App() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [gameState]);
+
+  /**
+   * Fecha o dia aplicando parcelas de empréstimos, energia e folha salarial de forma
+   * totalmente transparente no resumo do dia e no histórico persistido.
+   */
+  const finalizeDayWithAction = useCallback(
+    (
+      dataAfterAction: GameSaveData,
+      actionSummary: Omit<DayHistoryEntry, 'resultingBalance' | 'loanDeduction' | 'utilityDeduction' | 'wagesDeduction' | 'missedLoanCount'>,
+      upgradeInfo?: PropertyStageInfo
+    ) => {
+      const closing = computeDailyClosing(dataAfterAction, activeEvent);
+      const netRepChange = (actionSummary.reputationChange ?? 0) - closing.reputationPenalty;
+
+      const finalSummary: DayHistoryEntry = {
+        ...actionSummary,
+        loanDeduction: closing.loanDeduction > 0 ? closing.loanDeduction : undefined,
+        utilityDeduction: closing.utilityDeduction > 0 ? closing.utilityDeduction : undefined,
+        wagesDeduction: closing.wagesDeduction > 0 ? closing.wagesDeduction : undefined,
+        missedLoanCount: closing.missedLoanCount > 0 ? closing.missedLoanCount : undefined,
+        reputationChange: netRepChange !== 0 ? netRepChange : undefined,
+        resultingBalance: closing.resultingBalance,
+      };
+
+      const closedData: GameSaveData = {
+        ...dataAfterAction,
+        money: closing.resultingBalance,
+        reputation: closing.resultingReputation,
+        loans: closing.updatedLoans,
+        ordersCompletedToday: 0,
+        history: [finalSummary, ...dataAfterAction.history],
+        stats: {
+          ...dataAfterAction.stats,
+          totalSpentOnWages: addMoney(dataAfterAction.stats.totalSpentOnWages || 0, closing.wagesDeduction),
+        },
+      };
+
+      persistProgress(closedData);
+      setShowDailyPlanner(false);
+      setStageUpgradeNotification(upgradeInfo);
+      setDaySummary(finalSummary);
+    },
+    [activeEvent, persistProgress]
+  );
 
   const handleStartNewGame = (slotId: SaveSlotId) => {
     sound.playClick();
@@ -243,15 +326,16 @@ export default function App() {
     await refreshSlotsAndActive(activeSlotId);
   };
 
-  // Executar Reforma Básica (Consome 1 Dia)
+  // Executar Reforma Básica (Consome o Dia)
   const handleExecuteRestoration = (action: RestorationAction) => {
-    if (gameData.money < action.cost) return;
+    const effectiveCost = getEffectiveRenovationCost(action.cost, activeEvent);
+    if (gameData.money < effectiveCost) return;
     if (gameData.completedActions.includes(action.id)) return;
 
     const newCompleted = [...gameData.completedActions, action.id];
     const prevStage = gameData.currentStageId;
     const newStage = calculateStage(newCompleted);
-    const newMoney = clampNonNegativeMoney(subtractMoney(gameData.money, action.cost));
+    const newMoney = clampNonNegativeMoney(subtractMoney(gameData.money, effectiveCost));
 
     let upgradeInfo: PropertyStageInfo | undefined = undefined;
     if (newStage > prevStage) {
@@ -263,80 +347,72 @@ export default function App() {
       sound.playHammer();
     }
 
-    const summary: DayHistoryEntry = {
-      day: gameData.day,
-      actionType: 'reforma',
-      title: `Reforma Realizada: ${action.name}`,
-      description: `${action.description} Consequência visual: ${action.visualEffectDescription}`,
-      financialChange: -action.cost,
-      resultingBalance: newMoney,
-      stageReached: upgradeInfo,
-    };
-
-    const updatedData: GameSaveData = {
+    const dataAfterAction: GameSaveData = {
       ...gameData,
       money: newMoney,
       completedActions: newCompleted,
       currentStageId: newStage,
-      history: [summary, ...gameData.history],
       stats: {
         ...gameData.stats,
-        totalSpentOnRenovation: addMoney(gameData.stats.totalSpentOnRenovation, action.cost),
+        totalSpentOnRenovation: addMoney(gameData.stats.totalSpentOnRenovation, effectiveCost),
         renovationDays: gameData.stats.renovationDays + 1,
       },
     };
 
-    persistProgress(updatedData);
-    setShowDailyPlanner(false);
-    setStageUpgradeNotification(upgradeInfo);
-    setDaySummary(summary);
+    finalizeDayWithAction(
+      dataAfterAction,
+      {
+        day: gameData.day,
+        actionType: 'reforma',
+        title: `Reforma Realizada: ${action.name}`,
+        description: `${action.description} Consequência visual: ${action.visualEffectDescription}`,
+        financialChange: -effectiveCost,
+        stageReached: upgradeInfo,
+      },
+      upgradeInfo
+    );
   };
 
-  // Executar Reforma Especializada do Segmento (Consome 1 Dia)
+  // Executar Reforma Especializada do Segmento (Consome o Dia)
   const handleExecuteSpecializedRenovation = (renovation: EnterpriseDefinition['specializedRenovation']) => {
-    if (gameData.money < renovation.cost) return;
+    const effectiveCost = getEffectiveRenovationCost(renovation.cost, activeEvent);
+    if (gameData.money < effectiveCost) return;
     if (gameData.specializedActionsCompleted.includes(renovation.id)) return;
 
     sound.playHammer();
 
     const newSpecialized = [...gameData.specializedActionsCompleted, renovation.id];
-    const newMoney = clampNonNegativeMoney(subtractMoney(gameData.money, renovation.cost));
-    const newReputation = Math.min(100, (gameData.reputation ?? 50) + 5);
+    const newMoney = clampNonNegativeMoney(subtractMoney(gameData.money, effectiveCost));
+    const repGain = Math.round(5 * (activeEvent?.reputationGainMultiplier ?? 1));
+    const newReputation = Math.min(100, (gameData.reputation ?? 50) + repGain);
 
-    const summary: DayHistoryEntry = {
-      day: gameData.day,
-      actionType: 'reforma_especial',
-      title: `Adequação Especializada: ${renovation.name}`,
-      description: `${renovation.description} Impacto visual: ${renovation.visualEffectDescription}`,
-      financialChange: -renovation.cost,
-      reputationChange: 5,
-      resultingBalance: newMoney,
-    };
-
-    const updatedData: GameSaveData = {
+    const dataAfterAction: GameSaveData = {
       ...gameData,
       money: newMoney,
       reputation: newReputation,
       specializedActionsCompleted: newSpecialized,
-      history: [summary, ...gameData.history],
       stats: {
         ...gameData.stats,
-        totalSpentOnRenovation: addMoney(gameData.stats.totalSpentOnRenovation, renovation.cost),
+        totalSpentOnRenovation: addMoney(gameData.stats.totalSpentOnRenovation, effectiveCost),
         renovationDays: gameData.stats.renovationDays + 1,
       },
     };
 
-    persistProgress(updatedData);
-    setShowDailyPlanner(false);
-    setStageUpgradeNotification(undefined);
-    setDaySummary(summary);
+    finalizeDayWithAction(dataAfterAction, {
+      day: gameData.day,
+      actionType: 'reforma_especial',
+      title: `Adequação Especializada: ${renovation.name}`,
+      description: `${renovation.description} Impacto visual: ${renovation.visualEffectDescription}`,
+      financialChange: -effectiveCost,
+      reputationChange: repGain,
+    });
   };
 
-  // Executar Trabalho Temporário (Consome 1 Dia)
+  // Executar Trabalho Temporário (Consome o Dia)
   const handleExecuteJob = (job: TemporaryJob) => {
     sound.playCoin();
 
-    let earned = job.basePay;
+    let earned = getEffectiveJobPay(job.basePay, activeEvent);
     const hasTip = Math.random() < job.tipChance;
     let tipAmount = 0;
     if (hasTip) {
@@ -349,19 +425,9 @@ export default function App() {
       ? `${job.narrativeOutcome} Você recebeu uma gorjeta extra de R$ ${tipAmount.toFixed(2)} pelo capricho!`
       : job.narrativeOutcome;
 
-    const summary: DayHistoryEntry = {
-      day: gameData.day,
-      actionType: 'trabalho',
-      title: `Diária Recebida: ${job.title}`,
-      description: `${job.description} ${narrative}`,
-      financialChange: earned,
-      resultingBalance: newMoney,
-    };
-
-    const updatedData: GameSaveData = {
+    const dataAfterAction: GameSaveData = {
       ...gameData,
       money: newMoney,
-      history: [summary, ...gameData.history],
       stats: {
         ...gameData.stats,
         totalEarnedFromJobs: addMoney(gameData.stats.totalEarnedFromJobs, earned),
@@ -369,64 +435,71 @@ export default function App() {
       },
     };
 
-    persistProgress(updatedData);
-    setShowDailyPlanner(false);
-    setStageUpgradeNotification(undefined);
-    setDaySummary(summary);
+    finalizeDayWithAction(dataAfterAction, {
+      day: gameData.day,
+      actionType: 'trabalho',
+      title: `Diária Recebida: ${job.title}`,
+      description: `${job.description} ${narrative}`,
+      financialChange: earned,
+    });
   };
 
-  // Executar Ciclo Operacional da Própria Empresa (Consome 1 Dia)
+  // Executar Ciclo Operacional Rápido da Própria Empresa (Consome o Dia)
   const handleExecuteBusinessCycle = () => {
     const ent = ENTERPRISES[gameData.chosenEnterpriseId] || ENTERPRISES['grafica'];
     const op = ent.operationalMechanic;
+    const effectiveCost = Math.max(
+      15,
+      Math.round(op.costPerCycle * (1 - businessBonuses.suppliesDiscountRatio) * (activeEvent?.suppliesCostMultiplier ?? 1))
+    );
 
-    if (gameData.money < op.costPerCycle) return;
+    if (gameData.money < effectiveCost) return;
 
     sound.playCoin();
 
     const repFactor = ((gameData.reputation ?? 50) / 100) * 0.3 + 0.85;
     const rawRevenue = op.baseRevenueMin + Math.random() * (op.baseRevenueMax - op.baseRevenueMin);
-    const grossRevenue = Math.round(rawRevenue * repFactor);
-    const netProfit = subtractMoney(grossRevenue, op.costPerCycle);
+    const grossRevenue = Math.round(
+      rawRevenue *
+        repFactor *
+        businessBonuses.demandMultiplier *
+        (1 + businessBonuses.netMarginBonusRatio) *
+        (activeEvent?.orderBudgetMultiplier ?? 1)
+    );
+    const netProfit = subtractMoney(grossRevenue, effectiveCost);
     const newMoney = clampNonNegativeMoney(addMoney(gameData.money, netProfit));
-    const newReputation = Math.min(100, (gameData.reputation ?? 50) + 3);
+    const repGain = Math.round(3 * (activeEvent?.reputationGainMultiplier ?? 1));
+    const newReputation = Math.min(100, (gameData.reputation ?? 50) + repGain);
     const customersThisCycle = Math.floor(Math.random() * 8) + 6;
 
-    const summary: DayHistoryEntry = {
-      day: gameData.day,
-      actionType: 'empresa',
-      title: `Operação Concluída: ${op.operationName}`,
-      description: `${op.narrativeSuccess} Atendidos ${customersThisCycle} clientes. Receita bruta: R$ ${grossRevenue.toFixed(2)} (Custo de insumos: R$ ${op.costPerCycle.toFixed(2)}).`,
-      financialChange: netProfit,
-      reputationChange: 3,
-      resultingBalance: newMoney,
-    };
-
-    const updatedData: GameSaveData = {
+    const dataAfterAction: GameSaveData = {
       ...gameData,
       money: newMoney,
       reputation: newReputation,
-      history: [summary, ...gameData.history],
       stats: {
         ...gameData.stats,
         totalEarnedFromBusiness: addMoney(gameData.stats.totalEarnedFromBusiness, grossRevenue),
-        totalSpentOnSupplies: addMoney(gameData.stats.totalSpentOnSupplies, op.costPerCycle),
+        totalSpentOnSupplies: addMoney(gameData.stats.totalSpentOnSupplies, effectiveCost),
         businessCyclesRun: (gameData.stats.businessCyclesRun || 0) + 1,
         customersServed: (gameData.stats.customersServed || 0) + customersThisCycle,
       },
     };
 
-    persistProgress(updatedData);
-    setShowDailyPlanner(false);
-    setStageUpgradeNotification(undefined);
-    setDaySummary(summary);
+    finalizeDayWithAction(dataAfterAction, {
+      day: gameData.day,
+      actionType: 'empresa',
+      title: `Operação Concluída: ${op.operationName}`,
+      description: `${op.narrativeSuccess} Atendidos ${customersThisCycle} clientes. Receita bruta: R$ ${grossRevenue.toFixed(2)} (Custo de insumos: R$ ${effectiveCost.toFixed(2)}).`,
+      financialChange: netProfit,
+      reputationChange: repGain,
+    });
   };
 
   // Contratar Empréstimo
   const handleTakeLoan = (loanPlan: LoanPlan) => {
     sound.playCoin();
     const newMoney = addMoney(gameData.money, loanPlan.amount);
-    const newLoan = {
+    const newLoan: ActiveLoan = {
       id: loanPlan.id,
       title: loanPlan.title,
       originalAmount: loanPlan.amount,
@@ -447,6 +520,28 @@ export default function App() {
     };
 
     persistProgress(updatedData);
+    showToast(`Crédito liberado: +${formatBRL(loanPlan.amount)} em caixa!`, 'info');
+  };
+
+  // Quitar Empréstimo Antecipadamente com 10% de Desconto
+  const handlePayoffLoan = (loan: ActiveLoan) => {
+    const payoffCost = calculateEarlyLoanPayoff(loan);
+    if (gameData.money < payoffCost) return;
+
+    sound.playSuccess();
+    const newMoney = clampNonNegativeMoney(subtractMoney(gameData.money, payoffCost));
+    const remainingLoans = (gameData.loans || []).filter((l) => l.id !== loan.id);
+    const newRep = Math.min(100, (gameData.reputation ?? 50) + 3);
+
+    const updatedData: GameSaveData = {
+      ...gameData,
+      money: newMoney,
+      reputation: newRep,
+      loans: remainingLoans,
+    };
+
+    persistProgress(updatedData);
+    showToast(`Empréstimo "${loan.title}" quitado com 10% de desconto! (+3 Rep)`, 'success');
   };
 
   // Resgatar Recompensa de Objetivo
@@ -464,9 +559,13 @@ export default function App() {
     };
 
     persistProgress(updatedData);
+    showToast(
+      `Objetivo "${objective.title}" resgatado: +${formatBRL(objective.rewardMoney)} e +${objective.rewardReputation} Rep!`,
+      'success'
+    );
   };
 
-  // Conclusão de Pedido com Minigame Interativo
+  // Conclusão de Pedido com Minigame Interativo (suporta múltiplos pedidos/dia em níveis altos)
   const handleMinigameFinish = (result: MinigameResult) => {
     if (!selectedOrderForMinigame) return;
     const order = selectedOrderForMinigame;
@@ -474,25 +573,18 @@ export default function App() {
     const newMoney = clampNonNegativeMoney(addMoney(gameData.money, result.netProfit));
     const newRep = Math.max(0, Math.min(100, (gameData.reputation ?? 50) + result.reputationChange));
     const remainingOrders = (gameData.activeOrders || []).filter((o) => o.id !== order.id);
+    const nextOrdersDone = (gameData.ordersCompletedToday || 0) + 1;
 
-    const summary: DayHistoryEntry = {
-      day: gameData.day,
-      actionType: 'pedido_minigame',
-      title: `Pedido Concluído: ${order.title}`,
-      description: `${result.feedbackMessage} Receita bruta: R$ ${result.grossRevenue.toFixed(2)}, Insumos: -R$ ${result.suppliesCost.toFixed(2)}${result.wasteCost > 0 ? `, Desperdício por erro: -R$ ${result.wasteCost.toFixed(2)}` : ''}${result.tipAmount > 0 ? `, Gorjeta por excelência: +R$ ${result.tipAmount.toFixed(2)}` : ''}.`,
-      financialChange: result.netProfit,
-      resultingBalance: newMoney,
-      reputationChange: result.reputationChange,
-      minigameScore: result.score,
-      minigameBand: result.band,
-    };
+    const description = `${result.feedbackMessage} Receita bruta: R$ ${result.grossRevenue.toFixed(2)}, Insumos: -R$ ${result.suppliesCost.toFixed(2)}${
+      result.wasteCost > 0 ? `, Desperdício por erro: -R$ ${result.wasteCost.toFixed(2)}` : ''
+    }${result.tipAmount > 0 ? `, Gorjeta: +R$ ${result.tipAmount.toFixed(2)}` : ''}.`;
 
-    const updatedData: GameSaveData = {
+    const dataAfterOrder: GameSaveData = {
       ...gameData,
       money: newMoney,
       reputation: newRep,
       activeOrders: remainingOrders,
-      history: [summary, ...gameData.history],
+      ordersCompletedToday: nextOrdersDone,
       stats: {
         ...gameData.stats,
         totalEarnedFromBusiness: addMoney(gameData.stats.totalEarnedFromBusiness || 0, result.grossRevenue),
@@ -502,14 +594,63 @@ export default function App() {
         ),
         businessCyclesRun: (gameData.stats.businessCyclesRun || 0) + 1,
         customersServed: (gameData.stats.customersServed || 0) + 1,
-        perfectMinigamesCount: (gameData.stats.perfectMinigamesCount || 0) + (result.band === 'excelente' ? 1 : 0),
+        perfectMinigamesCount:
+          (gameData.stats.perfectMinigamesCount || 0) + (result.band === 'excelente' ? 1 : 0),
       },
     };
 
-    persistProgress(updatedData);
     setSelectedOrderForMinigame(null);
-    setShowDailyPlanner(false);
-    setDaySummary(summary);
+
+    const canServeMoreToday =
+      nextOrdersDone < businessBonuses.dailyOrderLimit && remainingOrders.length > 0;
+
+    if (canServeMoreToday) {
+      const partialEntry: DayHistoryEntry = {
+        day: gameData.day,
+        actionType: 'pedido_minigame',
+        title: `Pedido Entregue: ${order.title}`,
+        description,
+        financialChange: result.netProfit,
+        resultingBalance: newMoney,
+        reputationChange: result.reputationChange,
+        minigameScore: result.score,
+        minigameBand: result.band,
+      };
+      persistProgress({
+        ...dataAfterOrder,
+        history: [partialEntry, ...dataAfterOrder.history],
+      });
+      showToast(
+        `Pedido entregue (${result.netProfit >= 0 ? '+' : ''}${formatBRL(result.netProfit)})! Você pode atender mais ${
+          businessBonuses.dailyOrderLimit - nextOrdersDone
+        } pedido(s) hoje.`,
+        result.band === 'ruim' ? 'warning' : 'success'
+      );
+      return;
+    }
+
+    finalizeDayWithAction(dataAfterOrder, {
+      day: gameData.day,
+      actionType: 'pedido_minigame',
+      title: `Pedido Concluído: ${order.title}`,
+      description,
+      financialChange: result.netProfit,
+      reputationChange: result.reputationChange,
+      minigameScore: result.score,
+      minigameBand: result.band,
+    });
+  };
+
+  // Encerrar expediente manualmente após atender 1+ pedidos no modo multi-pedidos
+  const handleEndDayNow = () => {
+    const served = gameData.ordersCompletedToday || 0;
+    finalizeDayWithAction(gameData, {
+      day: gameData.day,
+      actionType: 'descanso',
+      title: `Expediente Encerrado (${served} ${served === 1 ? 'pedido' : 'pedidos'} atendidos)`,
+      description: 'Você encerrou as operações do dia com a loja organizada e preparou o caixa para amanhã.',
+      financialChange: 0,
+    });
   };
 
   // Compra de Melhoria Empresarial
@@ -520,10 +661,13 @@ export default function App() {
 
     const newMoney = clampNonNegativeMoney(subtractMoney(gameData.money, upgrade.cost));
     const newUpgrades = [...(gameData.purchasedUpgrades || []), upgrade.id];
+    const instantRepBoost = upgrade.id === 'upg_est_climatizacao' ? 8 : 0;
+    const newRep = Math.min(100, (gameData.reputation ?? 50) + instantRepBoost);
 
     const updatedData: GameSaveData = {
       ...gameData,
       money: newMoney,
+      reputation: newRep,
       purchasedUpgrades: newUpgrades,
       stats: {
         ...gameData.stats,
@@ -532,6 +676,10 @@ export default function App() {
     };
 
     persistProgress(updatedData);
+    showToast(
+      `Melhoria "${upgrade.name}" instalada!${instantRepBoost > 0 ? ` (+${instantRepBoost} Rep)` : ''}`,
+      'success'
+    );
   };
 
   // Evolução de Nível Empresarial (Níveis 1 a 5)
@@ -554,83 +702,41 @@ export default function App() {
     };
 
     persistProgress(updatedData);
+    showToast(`Parabéns! Sua empresa evoluiu para o Nível ${nextLevel} (+10 Rep)!`, 'success');
   };
 
-  // Avançar para o Próximo Dia
+  // Avançar para o Próximo Dia (fechamento financeiro já foi aplicado e exibido no DaySummaryModal)
   const handleAdvanceDay = () => {
     sound.playDayPassed();
     setDaySummary(null);
     setStageUpgradeNotification(undefined);
 
-    let currentBalance = gameData.money;
-    let repPenalty = 0;
-    const updatedLoans = [];
-
-    if (gameData.loans && gameData.loans.length > 0) {
-      for (const loan of gameData.loans) {
-        if (currentBalance >= loan.dailyInstallment) {
-          currentBalance = clampNonNegativeMoney(subtractMoney(currentBalance, loan.dailyInstallment));
-          const nextRemaining = loan.installmentsRemaining - 1;
-          if (nextRemaining > 0) {
-            updatedLoans.push({
-              ...loan,
-              installmentsRemaining: nextRemaining,
-              remainingAmount: clampNonNegativeMoney(subtractMoney(loan.remainingAmount, loan.dailyInstallment)),
-              totalPaid: addMoney(loan.totalPaid, loan.dailyInstallment),
-            });
-          }
-        } else {
-          currentBalance = 0;
-          repPenalty += 5;
-          updatedLoans.push(loan);
-        }
-      }
-    }
-
-    if (gameData.completedActions.includes('consertar_eletricidade')) {
-      currentBalance = clampNonNegativeMoney(subtractMoney(currentBalance, 10));
-    }
-
-    let totalWages = 0;
-    if (gameData.purchasedUpgrades && gameData.purchasedUpgrades.length > 0) {
-      for (const upgId of gameData.purchasedUpgrades) {
-        const found = BUSINESS_UPGRADES.find((u) => u.id === upgId);
-        if (found && found.dailyCost) {
-          totalWages = addMoney(totalWages, found.dailyCost);
-        }
-      }
-    }
-    if (totalWages > 0) {
-      currentBalance = clampNonNegativeMoney(subtractMoney(currentBalance, totalWages));
-    }
-
     const nextDay = gameData.day + 1;
     const nextMonth = Math.floor((nextDay - 1) / 30) + 1;
-    const nextRep = Math.max(10, Math.min(100, (gameData.reputation ?? 50) - repPenalty));
-
+    const nextEvent = rollDailyEvent(nextDay, gameData.currentStageId);
     const nextOrders = generateDailyOrders(
       gameData.chosenEnterpriseId,
       gameData.businessLevel || 1,
-      nextRep
+      gameData.reputation ?? 50,
+      gameData.purchasedUpgrades,
+      nextEvent
     );
 
     const updated: GameSaveData = {
       ...gameData,
-      money: currentBalance,
-      reputation: nextRep,
-      loans: updatedLoans,
       activeOrders: nextOrders,
+      activeEventId: nextEvent?.id ?? null,
+      ordersCompletedToday: 0,
       day: nextDay,
       month: nextMonth,
       lastSavedAt: new Date().toISOString(),
-      stats: {
-        ...gameData.stats,
-        totalSpentOnWages: addMoney(gameData.stats.totalSpentOnWages || 0, totalWages),
-      },
     };
 
     persistProgress(updated);
     viewportRef.current?.centerOnProperty();
+    if (nextEvent) {
+      showToast(`Dia ${nextDay} — ${nextEvent.title}: ${nextEvent.effectSummary}`, nextEvent.tone === 'warning' ? 'warning' : 'info');
+    }
   };
 
   const handleToggleSound = () => {
@@ -652,6 +758,9 @@ export default function App() {
       currentStage: gameData.currentStageId,
       businessName: gameData.businessName,
       day: gameData.day,
+      businessLevel: gameData.businessLevel,
+      purchasedUpgrades: gameData.purchasedUpgrades,
+      reputation: gameData.reputation,
     }),
     [
       gameData.completedActions,
@@ -660,8 +769,15 @@ export default function App() {
       gameData.currentStageId,
       gameData.businessName,
       gameData.day,
+      gameData.businessLevel,
+      gameData.purchasedUpgrades,
+      gameData.reputation,
     ]
   );
+
+  const hasMoreOrdersAfterCurrent =
+    (gameData.ordersCompletedToday || 0) + 1 < businessBonuses.dailyOrderLimit &&
+    (gameData.activeOrders?.length || 0) > 1;
 
   return (
     <ErrorBoundary scope="app" onSwitchTo2D={() => setRenderMode('2d')}>
@@ -688,14 +804,19 @@ export default function App() {
 
         {gameState === 'PLAYING' && (
           <div className="relative w-full h-full">
-            {/* HUD Superior e Controles — Sempre acessível mesmo se a GPU falhar */}
             <HUD
               gameData={gameData}
+              activeEvent={activeEvent}
+              claimableObjectivesCount={claimableObjectivesCount}
+              canLevelUp={levelUpAvailable}
+              dailyOrderLimit={businessBonuses.dailyOrderLimit}
               onOpenDailyPlanner={() => setShowDailyPlanner(true)}
               onOpenEnterprises={() => setShowFutureEnterprises(true)}
               onOpenUpgrades={() => setShowCompanyUpgrades(true)}
+              onOpenAnalytics={() => setShowAnalytics(true)}
               onOpenSettings={() => setShowSettings(true)}
               onOpenHelp={() => setShowHelp(true)}
+              onEndDayNow={handleEndDayNow}
               onReturnToMenu={() => {
                 persistProgress(gameData, activeSlotId);
                 setGameState('TITLE_MENU');
@@ -708,6 +829,23 @@ export default function App() {
               soundEnabled={soundEnabled}
               onToggleSound={handleToggleSound}
             />
+
+            {/* Toast de Feedback Instantâneo */}
+            {toast && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`fixed top-20 left-1/2 -translate-x-1/2 z-[60] px-4 py-2.5 rounded-xl border text-xs font-bold shadow-2xl animate-in fade-in duration-200 max-w-md text-center ${
+                  toast.tone === 'warning'
+                    ? 'bg-amber-950/95 border-amber-500/60 text-amber-100'
+                    : toast.tone === 'info'
+                    ? 'bg-sky-950/95 border-sky-500/60 text-sky-100'
+                    : 'bg-emerald-950/95 border-emerald-500/60 text-emerald-100'
+                }`}
+              >
+                {toast.message}
+              </div>
+            )}
 
             {/* Viewport 3D/2D isolado em ErrorBoundary próprio */}
             <ErrorBoundary scope="viewport" onSwitchTo2D={() => setRenderMode('2d')}>
@@ -722,14 +860,18 @@ export default function App() {
             {showDailyPlanner && (
               <DailyPlannerModal
                 gameData={gameData}
+                activeEvent={activeEvent}
+                bonuses={businessBonuses}
                 onClose={() => setShowDailyPlanner(false)}
                 onExecuteRestoration={handleExecuteRestoration}
                 onExecuteSpecializedRenovation={handleExecuteSpecializedRenovation}
                 onExecuteJob={handleExecuteJob}
                 onExecuteBusinessCycle={handleExecuteBusinessCycle}
                 onTakeLoan={handleTakeLoan}
+                onPayoffLoan={handlePayoffLoan}
                 onClaimObjective={handleClaimObjective}
                 onAcceptOrder={(order) => setSelectedOrderForMinigame(order)}
+                onEndDayNow={handleEndDayNow}
                 onOpenUpgrades={() => setShowCompanyUpgrades(true)}
               />
             )}
@@ -745,10 +887,9 @@ export default function App() {
             {selectedOrderForMinigame && (
               <MinigameModal
                 order={selectedOrderForMinigame}
-                qualityBonusMultiplier={
-                  ((gameData.businessLevel || 1) - 1) * 0.05 +
-                  (gameData.purchasedUpgrades?.length || 0) * 0.03
-                }
+                bonuses={businessBonuses}
+                reputationGainMultiplier={activeEvent?.reputationGainMultiplier ?? 1}
+                hasMoreOrdersToday={hasMoreOrdersAfterCurrent}
                 onFinish={handleMinigameFinish}
                 onCancel={() => setSelectedOrderForMinigame(null)}
               />
@@ -760,6 +901,13 @@ export default function App() {
                 onClose={() => setShowCompanyUpgrades(false)}
                 onPurchaseUpgrade={handlePurchaseUpgrade}
                 onUpgradeLevel={handleUpgradeLevel}
+              />
+            )}
+
+            {showAnalytics && (
+              <AnalyticsModal
+                gameData={gameData}
+                onClose={() => setShowAnalytics(false)}
               />
             )}
 
@@ -775,7 +923,7 @@ export default function App() {
           </div>
         )}
 
-        {/* Modal de Configurações, Gráficos e Backup (disponível no Menu e durante o jogo) */}
+        {/* Modal de Configurações, Gráficos e Backup */}
         {showSettings && (
           <GraphicsSettingsModal
             onClose={() => setShowSettings(false)}
@@ -787,6 +935,7 @@ export default function App() {
                     await saveGame(gameData, slotId);
                     setActiveSlotId(slotId);
                     await refreshSlotsAndActive(slotId);
+                    showToast('Jogo salvo manualmente com sucesso!', 'success');
                   }
                 : undefined
             }
@@ -797,6 +946,7 @@ export default function App() {
                 setGameData(imported);
               }
               refreshSlotsAndActive(slotId);
+              showToast('Backup importado com sucesso!', 'success');
             }}
           />
         )}

@@ -39,6 +39,35 @@ interface PedestrianEntity {
   speed: number;
 }
 
+interface CelebrationParticle {
+  mesh: THREE.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+}
+
+const ENTERPRISE_THEME: Record<EnterpriseId, { hex: number; css: string; awningCss: string }> = {
+  grafica: { hex: 0x38bdf8, css: '#38bdf8', awningCss: '#0284c7' },
+  assistencia: { hex: 0x3b82f6, css: '#3b82f6', awningCss: '#1d4ed8' },
+  roupas: { hex: 0x818cf8, css: '#818cf8', awningCss: '#4f46e5' },
+  eletronicos: { hex: 0x06b6d4, css: '#06b6d4', awningCss: '#0e7490' },
+  padaria: { hex: 0xf59e0b, css: '#f59e0b', awningCss: '#b45309' },
+  oficina: { hex: 0xef4444, css: '#ef4444', awningCss: '#b91c1c' },
+  estudio: { hex: 0x14b8a6, css: '#14b8a6', awningCss: '#0f766e' },
+  brinquedos: { hex: 0xa855f7, css: '#a855f7', awningCss: '#7e22ce' },
+  marcenaria: { hex: 0xd97706, css: '#d97706', awningCss: '#92400e' },
+  publicidade: { hex: 0x10b981, css: '#10b981', awningCss: '#047857' },
+};
+
+const DAY_MOODS = [
+  { bg: 0x132238, fog: 0x132238, sunColor: 0xfff3d6, sunIntensity: 1.5, hemiSky: 0x93c5fd, hemiIntensity: 0.9, sunPos: [26, 36, 22] as const },
+  { bg: 0x182b47, fog: 0x182b47, sunColor: 0xffffff, sunIntensity: 1.65, hemiSky: 0xbae6fd, hemiIntensity: 1.0, sunPos: [15, 44, 18] as const },
+  { bg: 0x221b33, fog: 0x221b33, sunColor: 0xfdba74, sunIntensity: 1.4, hemiSky: 0xfecdd3, hemiIntensity: 0.8, sunPos: [-24, 24, 24] as const },
+  { bg: 0x0f172a, fog: 0x0f172a, sunColor: 0xc7d2fe, sunIntensity: 1.1, hemiSky: 0x60a5fa, hemiIntensity: 0.65, sunPos: [22, 30, 18] as const },
+];
+
 export interface CityRenderer3DOptions {
   quality?: ConcreteGraphicsQuality;
   dynamicResolution?: boolean;
@@ -86,7 +115,11 @@ export class CityRenderer3D implements ISceneRenderer {
   public currentStage: PropertyStageId = 1;
   public businessName: string = 'MEU IMPÉRIO';
   public day: number = 1;
+  public businessLevel: 1 | 2 | 3 | 4 | 5 = 1;
+  public purchasedUpgrades: string[] = [];
+  public reputation: number = 50;
   private lastPropertySignature = '';
+  private lastMilestoneScore = -1;
 
   // Callback de clique no imóvel
   public onPropertyClick?: () => void;
@@ -96,16 +129,20 @@ export class CityRenderer3D implements ISceneRenderer {
   private propertyGroup: THREE.Group;
   private specializedPropsGroup: THREE.Group;
   private debrisGroup: THREE.Group;
+  private particlesGroup: THREE.Group;
   private carsGroup: THREE.Group;
   private pedestriansGroup: THREE.Group;
   private lightsGroup: THREE.Group;
+  private hemiLight: THREE.HemisphereLight | null = null;
   private sunLight: THREE.DirectionalLight | null = null;
   private sparkLight: THREE.PointLight | null = null;
   private interiorLight: THREE.PointLight | null = null;
+  private hoverOutlineMesh: THREE.LineSegments | null = null;
 
   // Entidades dinâmicas
   private cars: CarEntity[] = [];
   private pedestrians: PedestrianEntity[] = [];
+  private particles: CelebrationParticle[] = [];
 
   // Raycasting & Hover (com throttle)
   private raycaster: THREE.Raycaster;
@@ -190,6 +227,7 @@ export class CityRenderer3D implements ISceneRenderer {
     this.propertyGroup = new THREE.Group();
     this.specializedPropsGroup = new THREE.Group();
     this.debrisGroup = new THREE.Group();
+    this.particlesGroup = new THREE.Group();
     this.carsGroup = new THREE.Group();
     this.pedestriansGroup = new THREE.Group();
     this.lightsGroup = new THREE.Group();
@@ -198,12 +236,14 @@ export class CityRenderer3D implements ISceneRenderer {
     this.scene.add(this.propertyGroup);
     this.propertyGroup.add(this.specializedPropsGroup);
     this.propertyGroup.add(this.debrisGroup);
+    this.scene.add(this.particlesGroup);
     this.scene.add(this.carsGroup);
     this.scene.add(this.pedestriansGroup);
     this.scene.add(this.lightsGroup);
 
     // 8. Construção inicial do mundo
     this.setupLighting(profile);
+    this.applyDayMood(this.day);
     this.buildCityEnvironment(profile.shadowsEnabled);
     this.buildProperty();
     this.initCars(profile.shadowsEnabled);
@@ -298,14 +338,73 @@ export class CityRenderer3D implements ISceneRenderer {
     }
   };
 
+  // --- Atmosfera Dinâmica por Dia ---
+  private applyDayMood(day: number) {
+    const mood = DAY_MOODS[(Math.max(1, day) - 1) % DAY_MOODS.length];
+    this.scene.background = new THREE.Color(mood.bg);
+    this.scene.fog = new THREE.FogExp2(mood.fog, 0.0105);
+    if (this.sunLight) {
+      this.sunLight.color.setHex(mood.sunColor);
+      this.sunLight.intensity = mood.sunIntensity;
+      this.sunLight.position.set(mood.sunPos[0], mood.sunPos[1], mood.sunPos[2]);
+    }
+    if (this.hemiLight) {
+      this.hemiLight.color.setHex(mood.hemiSky);
+      this.hemiLight.intensity = mood.hemiIntensity;
+    }
+  }
+
+  private emitCelebrationBurst() {
+    if (this.isDisposed || this.capabilities.isSoftwareGl) return;
+    const colors = [0x10b981, 0x38bdf8, 0xfacc15, 0xf472b6];
+    const geo = this.pool.getGeometry('party_particle_geo', () => new THREE.OctahedronGeometry(0.22, 0));
+
+    for (let i = 0; i < 24; i++) {
+      const color = colors[i % colors.length];
+      const mat = this.pool.getBasicMaterial(`party_mat_${color}`, { color });
+      const mesh = new THREE.Mesh(geo, mat);
+      const angle = (Math.PI * 2 * i) / 24 + Math.random() * 0.3;
+      const speed = 2.5 + Math.random() * 4.5;
+      mesh.position.set((Math.random() - 0.5) * 8, 4.5 + Math.random() * 2, (Math.random() - 0.5) * 6);
+      this.particlesGroup.add(mesh);
+      this.particles.push({
+        mesh,
+        vx: Math.cos(angle) * speed,
+        vy: 5.5 + Math.random() * 4.5,
+        vz: Math.sin(angle) * speed,
+        life: 0,
+        maxLife: 1.4 + Math.random() * 0.7,
+      });
+    }
+  }
+
   // --- Sincronização de Estado do Jogo ---
   public syncGameState(state: RendererSyncState): void {
+    const prevDay = this.day;
     this.completedActions = state.completedActions;
     this.specializedActionsCompleted = state.specializedActionsCompleted;
     this.chosenEnterpriseId = state.chosenEnterpriseId;
     this.currentStage = state.currentStage;
     this.businessName = state.businessName;
     this.day = state.day;
+    this.businessLevel = state.businessLevel ?? 1;
+    this.purchasedUpgrades = state.purchasedUpgrades ?? [];
+    this.reputation = state.reputation ?? 50;
+
+    if (prevDay !== this.day) {
+      this.applyDayMood(this.day);
+    }
+
+    const milestoneScore =
+      this.completedActions.length +
+      this.specializedActionsCompleted.length +
+      this.purchasedUpgrades.length +
+      this.businessLevel * 2;
+    if (this.lastMilestoneScore >= 0 && milestoneScore > this.lastMilestoneScore) {
+      this.emitCelebrationBurst();
+    }
+    this.lastMilestoneScore = milestoneScore;
+
     this.buildProperty();
   }
 
@@ -344,8 +443,9 @@ export class CityRenderer3D implements ISceneRenderer {
 
   // --- Iluminação de Estúdio & Cenário ---
   private setupLighting(profile: ReturnType<typeof getQualityProfile>) {
-    const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.75);
+    const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.85);
     hemiLight.position.set(0, 50, 0);
+    this.hemiLight = hemiLight;
     this.lightsGroup.add(hemiLight);
 
     const sunLight = new THREE.DirectionalLight(0xfff7ed, 1.35);
@@ -685,11 +785,14 @@ export class CityRenderer3D implements ISceneRenderer {
       st: this.currentStage,
       n: this.businessName,
       q: this.quality,
+      lvl: this.businessLevel,
+      upg: this.purchasedUpgrades,
     });
     if (signature === this.lastPropertySignature) return;
     this.lastPropertySignature = signature;
 
     const profile = getQualityProfile(this.quality, this.capabilities);
+    const theme = ENTERPRISE_THEME[this.chosenEnterpriseId] ?? ENTERPRISE_THEME.grafica;
 
     // Descartar geometrias/materiais/texturas dinâmicos antigos antes de reconstruir
     for (const child of [...this.propertyGroup.children]) {
@@ -714,6 +817,7 @@ export class CityRenderer3D implements ISceneRenderer {
     const hasPaint = this.completedActions.includes('pintar_imovel');
     const hasFacade = this.completedActions.includes('restaurar_fachada');
 
+    const ownedUpgrades = new Set(this.purchasedUpgrades);
     const w = 14;
     const h = 5.2;
     const d = 10;
@@ -846,7 +950,7 @@ export class CityRenderer3D implements ISceneRenderer {
       }
     }
 
-    // 4. Fachada Comercial, Letreiro Neon e Toldo
+    // 4. Fachada Comercial, Letreiro Neon e Toldo (Temático por Segmento + Nível)
     if (hasFacade || this.currentStage >= 5) {
       const awning = this.createAwning(w - 1, 2.2, profile.maxAnisotropy);
       awning.position.set(0, 4.1, d / 2 + 1.1);
@@ -869,6 +973,112 @@ export class CityRenderer3D implements ISceneRenderer {
         shrub.position.set(px, 1.0, d / 2 + 0.6);
         this.propertyGroup.add(shrub);
       }
+
+      // Faixa LED no topo a partir do Nível 2
+      if (this.businessLevel >= 2) {
+        const ledMat = this.pool.getBasicMaterial(`led_strip_${theme.hex}`, { color: theme.hex });
+        const ledBar = new THREE.Mesh(
+          this.pool.getGeometry('prop_led_bar', () => new THREE.BoxGeometry(w + 0.85, 0.14, 0.16)),
+          ledMat
+        );
+        ledBar.position.set(0, h + 1.05, d / 2 + 0.42);
+        this.propertyGroup.add(ledBar);
+      }
+
+      // Pilares iluminados premium a partir do Nível 4
+      if (this.businessLevel >= 4) {
+        const goldMat = this.pool.getStandardMaterial('prop_gold_accent', {
+          color: 0xfacc15,
+          metalness: 0.85,
+          roughness: 0.2,
+          emissive: 0xf59e0b,
+          emissiveIntensity: 0.25,
+        });
+        const trimGeo = this.pool.getGeometry('prop_gold_trim', () => new THREE.BoxGeometry(0.25, h, 0.25));
+        for (const gx of [-w / 2 + 0.1, w / 2 - 0.1]) {
+          const trim = new THREE.Mesh(trimGeo, goldMat);
+          trim.position.set(gx, h / 2, d / 2 + 0.22);
+          this.propertyGroup.add(trim);
+        }
+      }
+    }
+
+    // 4B. Estruturas 3D Visíveis das Melhorias Compradas
+    if (ownedUpgrades.has('upg_est_climatizacao')) {
+      const acMat = this.pool.getStandardMaterial('upg_ac_body', { color: 0xe2e8f0, metalness: 0.4, roughness: 0.4 });
+      const acFanMat = this.pool.getStandardMaterial('upg_ac_fan', { color: 0x1e293b, roughness: 0.8 });
+      const acUnit = new THREE.Mesh(
+        this.pool.getGeometry('upg_ac_geo', () => new THREE.BoxGeometry(0.7, 1.1, 1.5)),
+        acMat
+      );
+      acUnit.position.set(w / 2 + 0.45, 3.2, -1.2);
+      this.propertyGroup.add(acUnit);
+      const fanGrill = new THREE.Mesh(
+        this.pool.getGeometry('upg_ac_grill', () => new THREE.CylinderGeometry(0.38, 0.38, 0.08, 12)),
+        acFanMat
+      );
+      fanGrill.rotation.z = Math.PI / 2;
+      fanGrill.position.set(w / 2 + 0.82, 3.2, -1.2);
+      this.propertyGroup.add(fanGrill);
+    }
+
+    if (ownedUpgrades.has('upg_est_showroom') && hasDoorsWindows) {
+      const pedMat = this.pool.getStandardMaterial('upg_showroom_ped', {
+        color: 0xf8fafc,
+        roughness: 0.2,
+        metalness: 0.3,
+      });
+      const glowMat = this.pool.getBasicMaterial(`upg_showroom_glow_${theme.hex}`, { color: theme.hex });
+      const pedGeo = this.pool.getGeometry('upg_showroom_geo', () => new THREE.CylinderGeometry(0.55, 0.65, 1.0, 12));
+      const orbGeo = this.pool.getGeometry('upg_showroom_orb', () => new THREE.OctahedronGeometry(0.32, 0));
+      for (const sx of [-3.2, 3.2]) {
+        const ped = new THREE.Mesh(pedGeo, pedMat);
+        ped.position.set(sx, 0.7, d / 2 - 1.3);
+        this.propertyGroup.add(ped);
+        const orb = new THREE.Mesh(orbGeo, glowMat);
+        orb.position.set(sx, 1.55, d / 2 - 1.3);
+        this.propertyGroup.add(orb);
+      }
+    }
+
+    if (ownedUpgrades.has('upg_mkt_panfletagem_vip')) {
+      const standMat = this.pool.getStandardMaterial(`upg_banner_${theme.hex}`, {
+        color: theme.hex,
+        emissive: theme.hex,
+        emissiveIntensity: 0.2,
+        roughness: 0.4,
+      });
+      const poleMat = this.pool.getStandardMaterial('lamp_pole', { color: 0x334155, metalness: 0.8, roughness: 0.3 });
+      const pole = new THREE.Mesh(
+        this.pool.getGeometry('upg_flag_pole', () => new THREE.CylinderGeometry(0.06, 0.08, 3.6, 8)),
+        poleMat
+      );
+      pole.position.set(-6.4, 1.8, d / 2 + 1.5);
+      this.propertyGroup.add(pole);
+      const flag = new THREE.Mesh(
+        this.pool.getGeometry('upg_flag_cloth', () => new THREE.BoxGeometry(0.08, 1.8, 0.9)),
+        standMat
+      );
+      flag.position.set(-6.4, 2.7, d / 2 + 2.0);
+      this.propertyGroup.add(flag);
+    }
+
+    if (ownedUpgrades.has('upg_exp_deposito_anexo')) {
+      const annex = new THREE.Mesh(
+        this.pool.getGeometry('upg_annex_geo', () => new THREE.BoxGeometry(5.5, 4.0, 6.2)),
+        this.pool.getStandardMaterial('upg_annex_mat', { color: 0x334155, roughness: 0.7, metalness: 0.25 })
+      );
+      annex.position.set(-w / 2 - 2.75, 2.0, -1.8);
+      annex.castShadow = profile.shadowsEnabled;
+      annex.receiveShadow = profile.shadowsEnabled;
+      this.propertyGroup.add(annex);
+
+      const shutter = new THREE.Mesh(
+        this.pool.getGeometry('upg_annex_door', () => new THREE.BoxGeometry(3.2, 2.8, 0.12)),
+        this.pool.getStandardMaterial('upg_shutter_mat', { color: 0x94a3b8, metalness: 0.7, roughness: 0.35 })
+      );
+      shutter.position.set(-w / 2 - 2.75, 1.4, 1.32);
+      this.propertyGroup.add(shutter);
     }
 
     // 5. Entulhos e Lixo
@@ -879,7 +1089,7 @@ export class CityRenderer3D implements ISceneRenderer {
 
     // 6. Iluminação interna e faísca
     if (this.interiorLight) {
-      this.interiorLight.intensity = hasElectricity ? 2.5 : 0;
+      this.interiorLight.intensity = hasElectricity ? 2.5 + (this.businessLevel - 1) * 0.35 : 0;
     }
     if (this.sparkLight) {
       this.sparkLight.intensity = !hasElectricity ? 1.5 : 0;
@@ -888,7 +1098,18 @@ export class CityRenderer3D implements ISceneRenderer {
     // 7. Equipamentos e Props Especializados dos 10 Segmentos
     this.buildSpecializedProps();
 
-    // 8. Hitbox invisível para raycasting
+    // 8. Contorno sutil de seleção (visível ao passar o mouse sobre o imóvel)
+    const outlineGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(w + 0.6, 0.25, d + 0.6));
+    const outlineMat = new THREE.LineBasicMaterial({
+      color: theme.hex,
+      transparent: true,
+      opacity: this.isHoveredOnProperty ? 0.9 : 0.0,
+    });
+    this.hoverOutlineMesh = new THREE.LineSegments(outlineGeo, outlineMat);
+    this.hoverOutlineMesh.position.set(0, 0.16, 0);
+    this.propertyGroup.add(this.hoverOutlineMesh);
+
+    // 9. Hitbox invisível para raycasting
     const hitGeo = this.pool.getGeometry('prop_hitbox', () => new THREE.BoxGeometry(w + 1, h + 2, d + 2));
     const hitMat = this.pool.getBasicMaterial('prop_hitbox_mat', { visible: false });
     this.propertyHitMesh = new THREE.Mesh(hitGeo, hitMat);
@@ -921,6 +1142,7 @@ export class CityRenderer3D implements ISceneRenderer {
   }
 
   private generateAwningCanvasTexture(maxAnisotropy: number): THREE.CanvasTexture {
+    const theme = ENTERPRISE_THEME[this.chosenEnterpriseId] ?? ENTERPRISE_THEME.grafica;
     const c = document.createElement('canvas');
     c.width = 256;
     c.height = 256;
@@ -928,9 +1150,9 @@ export class CityRenderer3D implements ISceneRenderer {
     if (ctx) {
       const stripeWidth = 32;
       for (let i = 0; i < 256; i += stripeWidth * 2) {
-        ctx.fillStyle = '#0284c7';
+        ctx.fillStyle = theme.awningCss;
         ctx.fillRect(i, 0, stripeWidth, 256);
-        ctx.fillStyle = '#ffffff';
+        ctx.fillStyle = '#f8fafc';
         ctx.fillRect(i + stripeWidth, 0, stripeWidth, 256);
       }
     }
@@ -947,6 +1169,7 @@ export class CityRenderer3D implements ISceneRenderer {
     y: number,
     maxAnisotropy: number
   ): THREE.Mesh {
+    const theme = ENTERPRISE_THEME[this.chosenEnterpriseId] ?? ENTERPRISE_THEME.grafica;
     const canvas = document.createElement('canvas');
     canvas.width = 1024;
     canvas.height = 256;
@@ -954,14 +1177,19 @@ export class CityRenderer3D implements ISceneRenderer {
     if (ctx) {
       ctx.fillStyle = '#090d16';
       ctx.fillRect(0, 0, 1024, 256);
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 10;
+      ctx.strokeStyle = this.businessLevel >= 4 ? '#facc15' : theme.css;
+      ctx.lineWidth = 12;
       ctx.strokeRect(10, 10, 1004, 236);
       ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 68px "Plus Jakarta Sans", sans-serif';
+      ctx.font = 'bold 64px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(this.businessName.slice(0, 26).toUpperCase(), 512, 128);
+      ctx.fillText(this.businessName.slice(0, 26).toUpperCase(), 512, this.businessLevel >= 2 ? 108 : 128);
+      if (this.businessLevel >= 2) {
+        ctx.fillStyle = this.businessLevel >= 4 ? '#facc15' : theme.css;
+        ctx.font = 'bold 34px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText('★'.repeat(this.businessLevel), 512, 188);
+      }
     }
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -972,8 +1200,8 @@ export class CityRenderer3D implements ISceneRenderer {
       map: tex,
       roughness: 0.3,
       metalness: 0.7,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 0.45,
+      emissive: this.businessLevel >= 4 ? 0xfacc15 : theme.hex,
+      emissiveIntensity: 0.45 + this.businessLevel * 0.05,
     });
 
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.25), signMat);
@@ -1426,13 +1654,38 @@ export class CityRenderer3D implements ISceneRenderer {
       this.sparkLight.intensity = Math.random() > 0.88 ? 2.5 : 0;
     }
 
-    // 4. Hover suave no imóvel
+    // 4. Hover suave no imóvel + contorno luminoso
     this.propertyGroup.position.y = THREE.MathUtils.damp(
       this.propertyGroup.position.y,
       this.isHoveredOnProperty ? 0.14 : 0.0,
       6,
       delta
     );
+    if (this.hoverOutlineMesh) {
+      const mat = this.hoverOutlineMesh.material as THREE.LineBasicMaterial;
+      mat.opacity = THREE.MathUtils.damp(mat.opacity, this.isHoveredOnProperty ? 0.9 : 0.0, 10, delta);
+    }
+
+    // 4B. Partículas de celebração (reformas e evolução)
+    if (this.particles.length > 0) {
+      for (let i = this.particles.length - 1; i >= 0; i--) {
+        const p = this.particles[i];
+        p.life += delta;
+        if (p.life >= p.maxLife) {
+          this.particlesGroup.remove(p.mesh);
+          this.particles.splice(i, 1);
+          continue;
+        }
+        p.vy -= 11.5 * delta;
+        p.mesh.position.x += p.vx * delta;
+        p.mesh.position.y += p.vy * delta;
+        p.mesh.position.z += p.vz * delta;
+        p.mesh.rotation.x += 5 * delta;
+        p.mesh.rotation.y += 6 * delta;
+        const scale = Math.max(0.05, 1 - p.life / p.maxLife);
+        p.mesh.scale.setScalar(scale);
+      }
+    }
 
     // 5. Animação dos Carros 3D
     for (const car of this.cars) {

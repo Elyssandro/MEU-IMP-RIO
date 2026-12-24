@@ -48,6 +48,9 @@ export interface RendererSyncState {
   currentStage: PropertyStageId;
   businessName: string;
   day: number;
+  businessLevel?: 1 | 2 | 3 | 4 | 5;
+  purchasedUpgrades?: string[];
+  reputation?: number;
 }
 
 export interface SceneRendererCallbacks {

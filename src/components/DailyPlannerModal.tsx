@@ -5,6 +5,8 @@
 
 import React, { useState } from 'react';
 import {
+  ActiveLoan,
+  DailyEvent,
   GameSaveData,
   RestorationAction,
   TemporaryJob,
@@ -16,13 +18,20 @@ import {
 import {
   RESTORATION_ACTIONS,
   TEMPORARY_JOBS,
-  PROPERTY_STAGES,
   ENTERPRISES,
   LOAN_PLANS,
   GAME_OBJECTIVES,
   BUSINESS_LEVELS,
   generateDailyOrders,
 } from '../game/constants';
+import {
+  BusinessBonuses,
+  calculateEarlyLoanPayoff,
+  getClaimableObjectives,
+  getEffectiveJobPay,
+  getEffectiveRenovationCost,
+  isObjectiveAchieved,
+} from '../game/economy';
 import { sound } from '../services/audio';
 import {
   Wrench,
@@ -36,45 +45,63 @@ import {
   X,
   Coins,
   Sparkles,
-  ArrowRight,
-  TrendingUp,
-  ShieldAlert,
   Award,
   Layers,
   Gamepad2,
   Users,
+  AlertTriangle,
+  Moon,
 } from 'lucide-react';
 
 interface DailyPlannerModalProps {
   gameData: GameSaveData;
+  activeEvent: DailyEvent | null;
+  bonuses: BusinessBonuses;
   onClose: () => void;
   onExecuteRestoration: (action: RestorationAction) => void;
   onExecuteSpecializedRenovation: (renovation: EnterpriseDefinition['specializedRenovation']) => void;
   onExecuteJob: (job: TemporaryJob) => void;
   onExecuteBusinessCycle: () => void;
   onTakeLoan: (loan: LoanPlan) => void;
+  onPayoffLoan: (loan: ActiveLoan) => void;
   onClaimObjective: (objective: GameObjective) => void;
   onAcceptOrder?: (order: CustomerOrder) => void;
+  onEndDayNow?: () => void;
   onOpenUpgrades?: () => void;
 }
 
 export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
   gameData,
+  activeEvent,
+  bonuses,
   onClose,
   onExecuteRestoration,
   onExecuteSpecializedRenovation,
   onExecuteJob,
   onExecuteBusinessCycle,
   onTakeLoan,
+  onPayoffLoan,
   onClaimObjective,
   onAcceptOrder,
+  onEndDayNow,
   onOpenUpgrades,
 }) => {
-  const [activeTab, setActiveTab] = useState<'reformas' | 'trabalhos' | 'operacao' | 'financas' | 'objetivos'>('reformas');
-  const [selectedActionId, setSelectedActionId] = useState<string | null>(null);
-
   const enterprise: EnterpriseDefinition = ENTERPRISES[gameData.chosenEnterpriseId] || ENTERPRISES['grafica'];
-  const currentStage = PROPERTY_STAGES[gameData.currentStageId];
+  const spec = enterprise.specializedRenovation;
+  const isSpecCompleted = gameData.specializedActionsCompleted?.includes(spec.id);
+  const isSpecPrereqMet = gameData.completedActions.includes(spec.prerequisiteActionId);
+  const effectiveSpecCost = getEffectiveRenovationCost(spec.cost, activeEvent);
+  const canExecuteSpec = !isSpecCompleted && isSpecPrereqMet && gameData.money >= effectiveSpecCost;
+
+  // Prontidão para operação comercial da empresa
+  const isBusinessReady = isSpecCompleted && gameData.currentStageId >= 5;
+  const ordersDoneToday = gameData.ordersCompletedToday || 0;
+  const claimableCount = getClaimableObjectives(gameData).length;
+
+  const [activeTab, setActiveTab] = useState<'reformas' | 'trabalhos' | 'operacao' | 'financas' | 'objetivos'>(
+    () => (isBusinessReady ? 'operacao' : 'reformas')
+  );
+  const [selectedActionId, setSelectedActionId] = useState<string | null>(null);
 
   // Helper para checar pré-requisitos de reformas gerais
   const checkPrerequisitesMet = (action: RestorationAction): { met: boolean; missing: string[] } => {
@@ -88,15 +115,6 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
     return { met: missing.length === 0, missing };
   };
 
-  // Helper para checar a reforma especializada do segmento
-  const spec = enterprise.specializedRenovation;
-  const isSpecCompleted = gameData.specializedActionsCompleted?.includes(spec.id);
-  const isSpecPrereqMet = gameData.completedActions.includes(spec.prerequisiteActionId);
-  const canExecuteSpec = !isSpecCompleted && isSpecPrereqMet && gameData.money >= spec.cost;
-
-  // Prontidão para operação comercial da empresa
-  const isBusinessReady = isSpecCompleted && gameData.currentStageId >= 5;
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-3 sm:p-6">
       <div className="w-full max-w-4xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
@@ -108,7 +126,11 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
               <span className="text-slate-600">·</span>
               <span className="text-slate-300 font-bold">{enterprise.name}</span>
               <span className="text-slate-600">·</span>
-              <span className="text-slate-400 font-normal">1 ação principal por dia</span>
+              <span className="text-slate-400 font-normal">
+                {bonuses.dailyOrderLimit > 1 && isBusinessReady
+                  ? `Até ${bonuses.dailyOrderLimit} pedidos/dia`
+                  : '1 ação principal por dia'}
+              </span>
             </div>
             <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
               Painel de Planejamento Diário
@@ -135,20 +157,43 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
           </div>
         </div>
 
+        {/* Banner de Evento Diário (se ativo) */}
+        {activeEvent && (
+          <div
+            className={`px-6 py-2.5 border-b text-xs flex items-center justify-between gap-3 ${
+              activeEvent.tone === 'warning'
+                ? 'bg-amber-950/50 border-amber-800/60 text-amber-100'
+                : 'bg-emerald-950/50 border-emerald-800/60 text-emerald-100'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {activeEvent.tone === 'warning' ? (
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              ) : (
+                <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
+              )}
+              <span>
+                <strong>{activeEvent.title}:</strong> {activeEvent.description}
+              </span>
+            </div>
+            <span className="font-bold whitespace-nowrap hidden sm:inline">{activeEvent.effectSummary}</span>
+          </div>
+        )}
+
         {/* Abas Segmentadas */}
-        <div className="flex items-center gap-1 px-4 sm:px-6 py-2 bg-slate-950 border-b border-slate-800 overflow-x-auto">
+        <div className="flex flex-wrap items-center gap-1.5 px-4 sm:px-6 py-2.5 bg-slate-950 border-b border-slate-800 shrink-0">
           <button
             onClick={() => {
               sound.playClick();
               setActiveTab('reformas');
             }}
-            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
               activeTab === 'reformas'
                 ? 'bg-slate-800 text-white shadow-xs border border-slate-700'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Wrench className="w-4 h-4 text-sky-400" />
+            <Wrench className="w-3.5 h-3.5 text-sky-400" />
             <span>Obras & Reformas</span>
           </button>
 
@@ -157,13 +202,13 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
               sound.playClick();
               setActiveTab('trabalhos');
             }}
-            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
               activeTab === 'trabalhos'
                 ? 'bg-slate-800 text-white shadow-xs border border-slate-700'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Briefcase className="w-4 h-4 text-emerald-400" />
+            <Briefcase className="w-3.5 h-3.5 text-emerald-400" />
             <span>Trabalhos Temporários</span>
           </button>
 
@@ -172,14 +217,14 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
               sound.playClick();
               setActiveTab('operacao');
             }}
-            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
               activeTab === 'operacao'
                 ? 'bg-slate-800 text-white shadow-xs border border-slate-700'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Store className="w-4 h-4 text-amber-400" />
-            <span>Operação do Negócio</span>
+            <Store className="w-3.5 h-3.5 text-amber-400" />
+            <span>Operação</span>
           </button>
 
           <button
@@ -187,14 +232,14 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
               sound.playClick();
               setActiveTab('financas');
             }}
-            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
               activeTab === 'financas'
                 ? 'bg-slate-800 text-white shadow-xs border border-slate-700'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <DollarSign className="w-4 h-4 text-green-400" />
-            <span>Empréstimos & Crédito</span>
+            <DollarSign className="w-3.5 h-3.5 text-green-400" />
+            <span>Crédito</span>
           </button>
 
           <button
@@ -202,14 +247,19 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
               sound.playClick();
               setActiveTab('objetivos');
             }}
-            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+            className={`relative flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
               activeTab === 'objetivos'
                 ? 'bg-slate-800 text-white shadow-xs border border-slate-700'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Target className="w-4 h-4 text-indigo-400" />
+            <Target className="w-3.5 h-3.5 text-indigo-400" />
             <span>Objetivos ({gameData.claimedObjectiveIds?.length || 0}/8)</span>
+            {claimableCount > 0 && (
+              <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold leading-none">
+                +{claimableCount}
+              </span>
+            )}
           </button>
         </div>
 
@@ -217,13 +267,13 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
         <div className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-5">
           {/* ABA 1: REFORMAS */}
           {activeTab === 'reformas' && (() => {
-            // Cálculo da simulação da ação selecionada
             const selectedRestoration = RESTORATION_ACTIONS.find((a) => a.id === selectedActionId);
             const isSelectedSpec = selectedActionId === spec.id;
             const hasSelection = Boolean(selectedRestoration || isSelectedSpec);
 
             const selectedName = isSelectedSpec ? spec.name : selectedRestoration?.name;
-            const selectedCost = isSelectedSpec ? spec.cost : (selectedRestoration?.cost || 0);
+            const selectedBaseCost = isSelectedSpec ? spec.cost : selectedRestoration?.cost || 0;
+            const selectedCost = getEffectiveRenovationCost(selectedBaseCost, activeEvent);
             const selectedVisual = isSelectedSpec ? spec.visualEffectDescription : selectedRestoration?.visualEffectDescription;
 
             const currentCompletedCount = gameData.completedActions.length;
@@ -389,9 +439,16 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
                       </div>
                     </div>
 
-                    <span className="text-sm font-bold font-mono-numbers text-emerald-400">
-                      {isSpecCompleted ? 'Concluída' : `R$ ${spec.cost.toFixed(2)}`}
-                    </span>
+                    <div className="text-right">
+                      {!isSpecCompleted && effectiveSpecCost < spec.cost && (
+                        <span className="text-[11px] text-slate-500 line-through font-mono-numbers mr-1.5">
+                          R$ {spec.cost.toFixed(2)}
+                        </span>
+                      )}
+                      <span className="text-sm font-bold font-mono-numbers text-emerald-400">
+                        {isSpecCompleted ? 'Concluída' : `R$ ${effectiveSpecCost.toFixed(2)}`}
+                      </span>
+                    </div>
                   </div>
 
                   <p className="text-xs text-slate-300 mb-3 leading-relaxed">
@@ -453,7 +510,8 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
                     {RESTORATION_ACTIONS.map((action) => {
                       const isCompleted = gameData.completedActions.includes(action.id);
                       const { met, missing } = checkPrerequisitesMet(action);
-                      const hasMoney = gameData.money >= action.cost;
+                      const effectiveCost = getEffectiveRenovationCost(action.cost, activeEvent);
+                      const hasMoney = gameData.money >= effectiveCost;
                       const canExecute = !isCompleted && met && hasMoney;
                       const isSelected = selectedActionId === action.id;
 
@@ -490,9 +548,18 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
                                     : 'text-red-400'
                                 }`}
                               >
-                                {isCompleted
-                                  ? 'Concluído'
-                                  : `R$ ${action.cost.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`}
+                                {isCompleted ? (
+                                  'Concluído'
+                                ) : (
+                                  <>
+                                    {effectiveCost < action.cost && (
+                                      <span className="text-[10px] text-slate-500 line-through mr-1">
+                                        R$ {action.cost.toFixed(0)}
+                                      </span>
+                                    )}
+                                    R$ {effectiveCost.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                  </>
+                                )}
                               </span>
                             </div>
 
@@ -519,7 +586,7 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
                             {met && !hasMoney && !isCompleted && (
                               <div className="mb-2 text-[11px] text-red-400 bg-red-950/30 p-2 rounded-md border border-red-900/40 flex items-center gap-1.5">
                                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                                <span>Faltam R$ {(action.cost - gameData.money).toFixed(2)}. Faça bicos para arrecadar.</span>
+                                <span>Faltam R$ {(effectiveCost - gameData.money).toFixed(2)}. Faça bicos para arrecadar.</span>
                               </div>
                             )}
                           </div>
@@ -570,7 +637,10 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {TEMPORARY_JOBS.map((job) => (
+                {TEMPORARY_JOBS.map((job) => {
+                  const effectivePay = getEffectiveJobPay(job.basePay, activeEvent);
+                  const isBoosted = effectivePay > job.basePay;
+                  return (
                   <div
                     key={job.id}
                     className="p-4 rounded-xl bg-slate-800/60 border border-slate-700/80 hover:border-emerald-500/50 transition-all flex flex-col justify-between"
@@ -581,8 +651,13 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
                           {job.category}
                         </span>
                         <div className="text-right">
+                          {isBoosted && (
+                            <span className="text-[10px] text-slate-500 line-through font-mono-numbers mr-1">
+                              R$ {job.basePay.toFixed(0)}
+                            </span>
+                          )}
                           <span className="text-xs font-bold text-emerald-400 font-mono-numbers">
-                            +R$ {job.basePay.toFixed(2)}
+                            +R$ {effectivePay.toFixed(2)}
                           </span>
                           <span className="block text-[10px] text-slate-400">
                             + até R$ {job.maxTip.toFixed(2)} bônus
@@ -610,7 +685,8 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -690,20 +766,39 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
               ) : (
                 /* Lista de Pedidos Diários dos Clientes (Minigames) */
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
                         <Users className="w-4 h-4 text-emerald-400" />
-                        <span>Fila Diária de Clientes ({gameData.activeOrders?.length || 0} pedidos disponíveis)</span>
+                        <span>
+                          Fila Diária de Clientes ({gameData.activeOrders?.length || 0} pedidos disponíveis ·{' '}
+                          {ordersDoneToday}/{bonuses.dailyOrderLimit} atendidos hoje)
+                        </span>
                       </h4>
                       <p className="text-[11px] text-slate-400">
-                        Cada pedido aceito consome a ação principal do dia e abre o minigame manual do seu ramo de negócio.
+                        {bonuses.dailyOrderLimit > 1
+                          ? `Sua estrutura permite atender até ${bonuses.dailyOrderLimit} clientes no mesmo dia antes de fechar o expediente.`
+                          : 'Cada pedido aceito abre o minigame manual do seu ramo de negócio e encerra o expediente do dia.'}
                       </p>
                     </div>
 
-                    <span className="text-[11px] font-semibold text-emerald-400 bg-emerald-950/40 px-2 py-1 rounded-md border border-emerald-900/40">
-                      Bônus de Qualidade: +{Math.round(((gameData.businessLevel || 1) - 1) * 5 + (gameData.purchasedUpgrades?.length || 0) * 3)}%
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-semibold text-emerald-400 bg-emerald-950/40 px-2.5 py-1 rounded-md border border-emerald-900/40 font-mono-numbers">
+                        Qualidade: +{bonuses.qualityBonusPoints} pts
+                      </span>
+                      {ordersDoneToday > 0 && onEndDayNow && (
+                        <button
+                          onClick={() => {
+                            sound.playClick();
+                            onEndDayNow();
+                          }}
+                          className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Moon className="w-3.5 h-3.5" />
+                          <span>Encerrar Dia</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {/* Renderização dos Pedidos */}
@@ -715,7 +810,9 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
                           : generateDailyOrders(
                               gameData.chosenEnterpriseId,
                               gameData.businessLevel || 1,
-                              gameData.reputation ?? 50
+                              gameData.reputation ?? 50,
+                              gameData.purchasedUpgrades,
+                              activeEvent
                             );
 
                       return orders.map((order) => {
@@ -728,7 +825,7 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
                             className="p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 transition-all flex flex-col md:flex-row items-start md:items-center justify-between gap-4"
                           >
                             <div className="space-y-1.5 flex-1">
-                              <div className="flex items-center gap-2">
+                              <div className="flex items-center gap-2 flex-wrap">
                                 <span className="font-bold text-sm text-white">{order.customerName}</span>
                                 <span className="text-[10px] font-semibold text-slate-400 bg-slate-800 px-2 py-0.5 rounded-sm">
                                   {order.customerType}
@@ -742,11 +839,11 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
                                       : 'text-emerald-400 bg-emerald-950/40 border border-emerald-800/40'
                                   }`}
                                 >
-                                  Exigência: {order.tolerance}
+                                  Exigência: {order.tolerance} (≥{order.minScoreForSuccess})
                                 </span>
                                 <span className="text-[10px] font-semibold px-2 py-0.5 rounded-sm text-sky-300 bg-sky-950/60 border border-sky-800/40 flex items-center gap-1">
                                   <Gamepad2 className="w-3 h-3 text-sky-400" />
-                                  <span>2 Técnicas / Minigames</span>
+                                  <span>2 Técnicas</span>
                                 </span>
                               </div>
 
@@ -832,37 +929,57 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
           {/* ABA 4: FINANÇAS & EMPRÉSTIMOS */}
           {activeTab === 'financas' && (
             <div className="space-y-4">
-              <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800 text-xs text-slate-300 flex items-center justify-between">
+              <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800 text-xs text-slate-300 flex items-center justify-between gap-3">
                 <div>
-                  <span className="font-semibold text-emerald-400">Linhas de Microcrédito:</span> Obtenha capital para acelerar suas reformas. As parcelas serão debitadas automaticamente a cada fechamento de dia.
+                  <span className="font-semibold text-emerald-400">Linhas de Microcrédito:</span> Obtenha capital para acelerar reformas. Quitar antecipadamente garante <strong>10% de desconto</strong> nos juros restantes!
                 </div>
-                <div className="text-slate-400 font-mono-numbers">
+                <div className="text-slate-400 font-mono-numbers shrink-0">
                   Reputação: <strong className="text-white">{gameData.reputation ?? 50}/100</strong>
                 </div>
               </div>
 
               {/* Empréstimos Ativos */}
               {gameData.loans && gameData.loans.length > 0 && (
-                <div className="p-4 bg-red-950/20 border border-red-800/40 rounded-xl space-y-2">
+                <div className="p-4 bg-red-950/20 border border-red-800/40 rounded-xl space-y-2.5">
                   <span className="text-xs font-bold text-red-400 uppercase tracking-wider block">
                     Empréstimos Ativos em Pagamento
                   </span>
-                  {gameData.loans.map((loan) => (
-                    <div key={loan.id} className="p-3 bg-slate-900 rounded-lg border border-slate-800 flex items-center justify-between text-xs">
-                      <div>
-                        <strong className="text-white block">{loan.title}</strong>
-                        <span className="text-slate-400">
-                          Parcela diária: <strong className="text-red-400 font-mono-numbers">R$ {loan.dailyInstallment.toFixed(2)}</strong> ({loan.installmentsRemaining} dias restantes)
-                        </span>
+                  {gameData.loans.map((loan) => {
+                    const payoffAmount = calculateEarlyLoanPayoff(loan);
+                    const canPayoff = gameData.money >= payoffAmount;
+                    return (
+                      <div
+                        key={loan.id}
+                        className="p-3 bg-slate-900 rounded-lg border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                      >
+                        <div>
+                          <strong className="text-white block">{loan.title}</strong>
+                          <span className="text-slate-400">
+                            Parcela diária: <strong className="text-red-400 font-mono-numbers">R$ {loan.dailyInstallment.toFixed(2)}</strong> ({loan.installmentsRemaining} dias restantes)
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <div className="text-right">
+                            <span className="text-slate-500 block text-[10px]">Saldo Devedor</span>
+                            <span className="font-bold text-white font-mono-numbers">
+                              R$ {loan.remainingAmount.toFixed(2)}
+                            </span>
+                          </div>
+                          <button
+                            disabled={!canPayoff}
+                            onClick={() => onPayoffLoan(loan)}
+                            className={`px-3 py-2 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap ${
+                              canPayoff
+                                ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                                : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                            }`}
+                          >
+                            Quitar ({`R$ ${payoffAmount.toFixed(2)}`})
+                          </button>
+                        </div>
                       </div>
-                      <div className="text-right">
-                        <span className="text-slate-500 block text-[10px]">Saldo Devedor</span>
-                        <span className="font-bold text-white font-mono-numbers">
-                          R$ {loan.remainingAmount.toFixed(2)}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 
@@ -871,7 +988,9 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
                 {LOAN_PLANS.map((plan) => {
                   const hasActive = gameData.loans?.some((l) => l.id === plan.id);
                   const meetsReputation = (gameData.reputation ?? 50) >= plan.minReputation;
-                  const canTake = !hasActive && meetsReputation;
+                  const meetsStructure =
+                    plan.id !== 'emprestimo_mei' || gameData.completedActions.includes('reparar_paredes');
+                  const canTake = !hasActive && meetsReputation && meetsStructure;
 
                   return (
                     <div
@@ -921,7 +1040,15 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
                           }`}
                         >
                           <Coins className="w-4 h-4" />
-                          <span>{hasActive ? 'Já Contratado' : `Contratar R$ ${plan.amount}`}</span>
+                          <span>
+                            {hasActive
+                              ? 'Já Contratado'
+                              : !meetsStructure
+                              ? 'Requer Alvenaria Reparada'
+                              : !meetsReputation
+                              ? `Requer Rep ${plan.minReputation}`
+                              : `Contratar R$ ${plan.amount}`}
+                          </span>
                         </button>
                       </div>
                     </div>
@@ -935,23 +1062,13 @@ export const DailyPlannerModal: React.FC<DailyPlannerModalProps> = ({
           {activeTab === 'objetivos' && (
             <div className="space-y-4">
               <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800 text-xs text-slate-300">
-                <span className="font-semibold text-emerald-400">Marcos Opcionais:</span> Metas de crescimento empresarial para guiar sua jornada. Não obrigatórios, mas concedem recompensas financeiras e reputação.
+                <span className="font-semibold text-emerald-400">Marcos Opcionais:</span> Metas de crescimento empresarial para guiar sua jornada. Concedem bônus em dinheiro e reputação imediata!
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {GAME_OBJECTIVES.map((obj) => {
                   const isClaimed = gameData.claimedObjectiveIds?.includes(obj.id);
-
-                  // Validação dinâmica do objetivo
-                  let isAchieved = false;
-                  if (obj.id === 'obj_primeiro_passo') isAchieved = gameData.completedActions.length >= 1;
-                  if (obj.id === 'obj_trabalho_duro') isAchieved = (gameData.stats.daysWorked || 0) >= 3;
-                  if (obj.id === 'obj_primeiro_milhar') isAchieved = gameData.money >= 1000;
-                  if (obj.id === 'obj_energia_segura') isAchieved = gameData.completedActions.includes('consertar_eletricidade');
-                  if (obj.id === 'obj_especializacao') isAchieved = (gameData.specializedActionsCompleted?.length || 0) >= 1;
-                  if (obj.id === 'obj_pronto_operar') isAchieved = gameData.currentStageId >= 5;
-                  if (obj.id === 'obj_primeira_venda') isAchieved = (gameData.stats.businessCyclesRun || 0) >= 1;
-                  if (obj.id === 'obj_alta_reputacao') isAchieved = (gameData.reputation || 50) >= 75;
+                  const isAchieved = isObjectiveAchieved(gameData, obj.id);
 
                   return (
                     <div

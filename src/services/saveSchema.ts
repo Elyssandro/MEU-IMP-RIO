@@ -93,6 +93,7 @@ const DayHistoryEntrySchema = z.object({
   loanDeduction: z.number().optional(),
   utilityDeduction: z.number().optional(),
   wagesDeduction: z.number().optional(),
+  missedLoanCount: z.number().int().nonnegative().optional(),
   resultingBalance: z.number(),
   reputationChange: z.number().optional(),
   stageReached: PropertyStageInfoSchema.optional(),
@@ -133,6 +134,8 @@ export const GameSaveSchema = z.object({
   businessLevel: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
   purchasedUpgrades: z.array(z.string()),
   activeOrders: z.array(CustomerOrderSchema),
+  activeEventId: z.string().nullable().optional(),
+  ordersCompletedToday: z.number().int().nonnegative().optional(),
   history: z.array(DayHistoryEntrySchema),
   lastSavedAt: z.string(),
   stats: StatsSchema,
@@ -262,6 +265,11 @@ export function migrateAndValidateSave(raw: unknown): GameSaveData {
       parsedOrders.length > 0
         ? parsedOrders
         : generateDailyOrders(chosenEnterpriseId, businessLevel, reputation),
+    activeEventId:
+      typeof obj.activeEventId === 'string' && obj.activeEventId.length > 0
+        ? obj.activeEventId
+        : null,
+    ordersCompletedToday: intOrZero(obj.ordersCompletedToday),
     history: Array.isArray(obj.history)
       ? obj.history
           .map((h) => DayHistoryEntrySchema.safeParse(h))

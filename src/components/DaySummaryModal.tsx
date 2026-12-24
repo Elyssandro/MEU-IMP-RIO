@@ -28,10 +28,13 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
   onAdvanceDay,
 }) => {
   const isPositive = summary.financialChange >= 0;
+  const fixedDeductions =
+    (summary.loanDeduction || 0) + (summary.utilityDeduction || 0) + (summary.wagesDeduction || 0);
+  const previousBalance = Math.max(0, summary.resultingBalance - summary.financialChange + fixedDeductions);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-xs p-4 sm:p-6 animate-in fade-in duration-200">
-      <div className="w-full max-w-lg bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl p-6 sm:p-8 flex flex-col gap-6">
+      <div className="w-full max-w-lg bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl p-6 sm:p-8 flex flex-col gap-5 max-h-[90vh] overflow-y-auto">
         {/* Topo / Selo do Dia */}
         <div className="text-center">
           <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-slate-800 text-slate-300 text-xs font-semibold rounded-full border border-slate-700 mb-2">
@@ -67,12 +70,25 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
           </div>
         )}
 
+        {/* Aviso de Parcela de Empréstimo em Atraso */}
+        {summary.missedLoanCount && summary.missedLoanCount > 0 && (
+          <div className="p-3.5 bg-red-950/40 border border-red-500/50 rounded-xl text-xs text-red-200">
+            <strong className="text-red-300 block mb-0.5">
+              Atenção: {summary.missedLoanCount} parcela(s) de empréstimo em atraso!
+            </strong>
+            <span>
+              Seu caixa não foi suficiente para cobrir a parcela diária. Você perdeu{' '}
+              <strong>-{summary.missedLoanCount * 5} pts</strong> de reputação.
+            </span>
+          </div>
+        )}
+
         {/* Extrato Financeiro do Dia */}
-        <div className="p-4 bg-slate-950 rounded-xl border border-slate-800 space-y-3">
+        <div className="p-4 bg-slate-950 rounded-xl border border-slate-800 space-y-2.5">
           <div className="flex items-center justify-between text-xs text-slate-400">
             <span>Saldo Anterior</span>
             <span className="font-mono-numbers text-slate-300">
-              R$ {(summary.resultingBalance - summary.financialChange).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+              R$ {previousBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
             </span>
           </div>
 
@@ -91,30 +107,39 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
                 isPositive ? 'text-emerald-400' : 'text-red-400'
               }`}
             >
-              {isPositive ? '+' : ''}
-              R$ {summary.financialChange.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+              {isPositive ? '+' : '-'}R${' '}
+              {Math.abs(summary.financialChange).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
             </span>
           </div>
 
-          {summary.loanDeduction && summary.loanDeduction > 0 && (
+          {summary.loanDeduction !== undefined && summary.loanDeduction > 0 && (
             <div className="flex items-center justify-between text-xs text-red-400">
               <span>Parcela de Empréstimo Automática</span>
               <span className="font-mono-numbers font-bold">
-                -R$ {summary.loanDeduction.toFixed(2)}
+                -R$ {summary.loanDeduction.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
               </span>
             </div>
           )}
 
-          {summary.utilityDeduction && summary.utilityDeduction > 0 && (
+          {summary.utilityDeduction !== undefined && summary.utilityDeduction > 0 && (
             <div className="flex items-center justify-between text-xs text-amber-400">
-              <span>Custos Operacionais & Energia</span>
+              <span>Energia Elétrica & Utilidades</span>
               <span className="font-mono-numbers font-bold">
-                -R$ {summary.utilityDeduction.toFixed(2)}
+                -R$ {summary.utilityDeduction.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
               </span>
             </div>
           )}
 
-          {summary.reputationChange && summary.reputationChange !== 0 && (
+          {summary.wagesDeduction !== undefined && summary.wagesDeduction > 0 && (
+            <div className="flex items-center justify-between text-xs text-orange-400">
+              <span>Folha de Equipe & Manutenção</span>
+              <span className="font-mono-numbers font-bold">
+                -R$ {summary.wagesDeduction.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+              </span>
+            </div>
+          )}
+
+          {summary.reputationChange !== undefined && summary.reputationChange !== 0 && (
             <div className="flex items-center justify-between text-xs text-sky-400 pt-1 border-t border-slate-900">
               <span>Reputação Empresarial</span>
               <span className="font-mono-numbers font-bold">

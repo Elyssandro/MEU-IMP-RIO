@@ -3,153 +3,216 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { CustomerOrder, MinigameResult, EnterpriseId, MinigameBand } from '../types/game';
+import { BusinessBonuses } from '../game/economy';
 import { sound } from '../services/audio';
 import {
   Scissors,
-  CheckCircle2,
-  XCircle,
-  AlertTriangle,
-  Zap,
   Flame,
   Camera,
-  Wrench,
   Sparkles,
   Award,
   Wallet,
-  TrendingUp,
-  Clock,
   ArrowRight,
-  Gauge,
-  Sliders,
-  Palette,
-  Cpu,
-  Shirt,
   Hammer,
   Gift,
-  Megaphone,
   Check,
-  RotateCcw,
-  Play,
-  Layers,
-  Eye,
-  Crosshair,
-  Package,
+  Keyboard,
 } from 'lucide-react';
 
 interface MinigameModalProps {
   order: CustomerOrder;
-  qualityBonusMultiplier: number; // Ex: +15% de bônus de melhorias
+  bonuses: BusinessBonuses;
+  reputationGainMultiplier?: number;
+  hasMoreOrdersToday?: boolean;
   onFinish: (result: MinigameResult) => void;
   onCancel: () => void;
 }
 
+const randInt = (min: number, max: number) => Math.floor(Math.random() * (max - min + 1)) + min;
+
+const shuffleIndices = (len: number): number[] => {
+  const arr = Array.from({ length: len }, (_, i) => i);
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+};
+
+const FASHION_BRIEFS = [
+  {
+    name: 'Executivo Social',
+    hint: 'Cliente busca presença formal de alfaiataria para reunião importante.',
+    ideal: [0, 0, 0],
+  },
+  {
+    name: 'Casual Elegante',
+    hint: 'Look leve e refinado para almoço de negócios e encontro social.',
+    ideal: [1, 1, 1],
+  },
+  {
+    name: 'Urbano Streetwear',
+    hint: 'Visual descolado e moderno para evento jovem ao ar livre.',
+    ideal: [2, 2, 2],
+  },
+];
+
+const COPY_BRIEFS = [
+  {
+    name: 'Campanha de Curiosidade & Urgência',
+    hint: 'Objetivo: despertar curiosidade imediata e gerar cliques rápidos hoje.',
+    ideal: [0, 2, 0],
+  },
+  {
+    name: 'Campanha de Autoridade & Confiança',
+    hint: 'Objetivo: provar resultados sólidos e convidar para consultoria.',
+    ideal: [1, 0, 2],
+  },
+  {
+    name: 'Campanha de Quebra de Objeção',
+    hint: 'Objetivo: atacar a dor do cliente e oferecer garantia sem risco.',
+    ideal: [2, 1, 1],
+  },
+];
+
+const CABLE_LABELS = [
+  { label: 'Cabo 24-Pin Placa-Mãe', badge: 'ATX-24', color: 'text-amber-300 border-amber-500/40' },
+  { label: 'Cabo 8-Pin CPU EPS', badge: 'CPU-8', color: 'text-sky-300 border-sky-500/40' },
+  { label: 'Cabo PCIe 12V GPU', badge: 'GPU-12V', color: 'text-emerald-300 border-emerald-500/40' },
+];
+
 export const MinigameModal: React.FC<MinigameModalProps> = ({
   order,
-  qualityBonusMultiplier,
+  bonuses,
+  reputationGainMultiplier = 1,
+  hasMoreOrdersToday = false,
   onFinish,
   onCancel,
 }) => {
-  // Fases do minigame: 'PLAYING' | 'RESULT'
   const [phase, setPhase] = useState<'PLAYING' | 'RESULT'>('PLAYING');
   const [result, setResult] = useState<MinigameResult | null>(null);
-
-  // Seleção de Modo do Minigame (Modo 1 ou Modo 2 para cada segmento)
   const [activeMinigameMode, setActiveMinigameMode] = useState<1 | 2>(1);
 
+  // Alvos randomizados por pedido para rejogabilidade real
+  const [targets] = useState(() => ({
+    cmyk: { c: randInt(15, 85), m: randInt(15, 85), y: randInt(15, 85) },
+    pressTemp: randInt(170, 210),
+    faultyComponent: randInt(0, 3),
+    touchSequence: shuffleIndices(4),
+    boltTorque: randInt(65, 105),
+    focusLevel: randInt(25, 85),
+    keyLight: randInt(65, 85),
+    fillLight: randInt(25, 45),
+    fashionBriefIdx: randInt(0, FASHION_BRIEFS.length - 1),
+    malletForce: randInt(60, 95),
+    thermalPaste: randInt(65, 95),
+    cableSequence: shuffleIndices(3),
+    gear1: randInt(30, 90),
+    gear2: randInt(30, 90),
+    copyBriefIdx: randInt(0, COPY_BRIEFS.length - 1),
+    adGrid: randInt(55, 80),
+    adContrast: randInt(75, 95),
+  }));
+
   // --- Estados dos Minigames ---
-  // 1. Gráfica - Modo 1: CMYK & Guilhotina
-  const [guillotinePos, setGuillotinePos] = useState(0);
-  const [guillotineDirection, setGuillotineDirection] = useState(1);
+  const [guillotinePos, setGuillotinePos] = useState(10);
+  const guillotineDirRef = useRef(1);
   const [cmykColor, setCmykColor] = useState({ c: 50, m: 50, y: 50 });
-  const [targetCmyk] = useState({ c: 75, m: 25, y: 60 });
   const [minigameStep, setMinigameStep] = useState(1);
   const [step1Score, setStep1Score] = useState(0);
 
-  // 1. Gráfica - Modo 2: Prensa Térmica DTF
-  const [pressTemp, setPressTemp] = useState(140);
+  const [pressTemp, setPressTemp] = useState(145);
   const [isPressing, setIsPressing] = useState(false);
   const [pressTimer, setPressTimer] = useState(0);
 
-  // 2. Assistência - Modo 1: Diagnóstico de Circuito & Solda
   const [selectedComponent, setSelectedComponent] = useState<number | null>(null);
-  const [faultyComponentIndex] = useState(2);
   const [solderTimer, setSolderTimer] = useState(0);
   const [isSoldering, setIsSoldering] = useState(false);
 
-  // 2. Assistência - Modo 2: Calibração Touchscreen nos 4 cantos
-  const [touchCalibratedCorners, setTouchCalibratedCorners] = useState<number[]>([]);
-  const [touchTargetIndex, setTouchTargetIndex] = useState(0);
-  const [touchReactionScore, setTouchReactionScore] = useState<number[]>([]);
+  const [touchStep, setTouchStep] = useState(0);
+  const [touchScores, setTouchScores] = useState<number[]>([]);
+  const [touchMistakes, setTouchMistakes] = useState(0);
+  const touchStepStartRef = useRef<number>(performance.now());
 
-  // 3. Padaria - Modo 1: Ponto do Forno
   const [ovenTimer, setOvenTimer] = useState(0);
   const [isBaking, setIsBaking] = useState(true);
 
-  // 3. Padaria - Modo 2: Decoração com Bico de Confeitar
-  const [pipingPressure, setPipingPressure] = useState(50);
-  const [pipingDirection, setPipingDirection] = useState(1);
+  const [pipingPressure, setPipingPressure] = useState(15);
+  const pipingDirRef = useRef(1);
   const [decoratedLayers, setDecoratedLayers] = useState<number[]>([]);
 
-  // 4. Mecânica - Modo 1: Torque de Parafusos
   const [tightenedBolts, setTightenedBolts] = useState<number[]>([]);
-  const [boltPressure, setBoltPressure] = useState(20);
+  const [boltPressure, setBoltPressure] = useState(25);
   const [activeBolt, setActiveBolt] = useState(0);
 
-  // 4. Mecânica - Modo 2: Sangria de Freios Hidráulicos
-  const [brakePressure, setBrakePressure] = useState(1.2);
-  const [airBubblesPurged, setAirBubblesPurged] = useState(0);
+  const [brakePressure, setBrakePressure] = useState(1.0);
+  const [brakeScores, setBrakeScores] = useState<number[]>([]);
 
-  // 5. Fotografia - Modo 1: Anel de Foco Óptico
-  const [focusLevel, setFocusLevel] = useState(20);
-  const [targetFocus] = useState(82);
+  const [focusLevel, setFocusLevel] = useState(15);
+  const [keyLightPower, setKeyLightPower] = useState(50);
+  const [fillLightPower, setFillLightPower] = useState(50);
 
-  // 5. Fotografia - Modo 2: Balanço de Luz de Estúdio (Key vs Fill Light)
-  const [keyLightPower, setKeyLightPower] = useState(60);
-  const [fillLightPower, setFillLightPower] = useState(40);
-
-  // 6. Roupas - Modo 1: Composição de Vitrine de Moda
   const [clothingTop, setClothingTop] = useState(0);
   const [clothingBottom, setClothingBottom] = useState(0);
   const [clothingAccessory, setClothingAccessory] = useState(0);
 
-  // 6. Roupas - Modo 2: Vaporização Térmica de Tecido
   const [steamTimer, setSteamTimer] = useState(0);
   const [isSteaming, setIsSteaming] = useState(false);
 
-  // 7. Marcenaria - Modo 1: Corte na Serra Esquadrejadeira
-  const [sawAlignment, setSawAlignment] = useState(50);
-  const [sawDirection, setSawDirection] = useState(1);
+  const [malletForce, setMalletForce] = useState(35);
+  const [malletScores, setMalletScores] = useState<number[]>([]);
 
-  // 7. Marcenaria - Modo 2: Encaixe Macho-Fêmea & Batida de Macete
-  const [malletForce, setMalletForce] = useState(40);
-  const [jointSeatedCount, setJointSeatedCount] = useState(0);
-
-  // 8. Eletrônicos - Modo 1: Aplicação de Pasta Térmica
   const [thermalPasteAmount, setThermalPasteAmount] = useState(30);
+  const [cableStep, setCableStep] = useState(0);
+  const [cableMistakes, setCableMistakes] = useState(0);
 
-  // 8. Eletrônicos - Modo 2: Roteamento de Cabos & Conexão de Barramentos
-  const [connectedCables, setConnectedCables] = useState<number[]>([]);
+  const [gear1Angle, setGear1Angle] = useState(15);
+  const [gear2Angle, setGear2Angle] = useState(105);
 
-  // 9. Brinquedos - Modo 1: Montagem de Engrenagens Mecânicas
-  const [gear1Angle, setGear1Angle] = useState(35);
-  const [gear2Angle, setGear2Angle] = useState(80);
-
-  // 9. Brinquedos - Modo 2: Embalagem para Presente & Tensão do Laço
-  const [ribbonTension, setRibbonTension] = useState(45);
-  const [ribbonDirection, setRibbonDirection] = useState(1);
-
-  // 10. Publicidade - Modo 1: Criação de Copy & Gatilho Viral
   const [selectedHeadline, setSelectedHeadline] = useState<number | null>(null);
   const [selectedBenefit, setSelectedBenefit] = useState<number | null>(null);
   const [selectedCta, setSelectedCta] = useState<number | null>(null);
 
-  // 10. Publicidade - Modo 2: Contraste & Grid de Anúncio
-  const [adGridSize, setAdGridSize] = useState(50);
-  const [adCtaContrast, setAdCtaContrast] = useState(50);
+  const [adGridSize, setAdGridSize] = useState(35);
+  const [adCtaContrast, setAdCtaContrast] = useState(40);
 
-  // Loop de Animação para Minigames de Tempo / Oscilação
+  // Resetar estados temporários ao alternar Modo 1 <-> Modo 2
+  const handleSwitchMode = (nextMode: 1 | 2) => {
+    if (nextMode === activeMinigameMode) return;
+    sound.playClick();
+    setActiveMinigameMode(nextMode);
+    setMinigameStep(1);
+    setGuillotinePos(10);
+    guillotineDirRef.current = 1;
+    setIsPressing(false);
+    setPressTimer(0);
+    setIsSoldering(false);
+    setSolderTimer(0);
+    setTouchStep(0);
+    setTouchScores([]);
+    setTouchMistakes(0);
+    touchStepStartRef.current = performance.now();
+    setOvenTimer(0);
+    setIsBaking(true);
+    setPipingPressure(15);
+    pipingDirRef.current = 1;
+    setDecoratedLayers([]);
+    setTightenedBolts([]);
+    setActiveBolt(0);
+    setBoltPressure(25);
+    setBrakePressure(1.0);
+    setBrakeScores([]);
+    setIsSteaming(false);
+    setSteamTimer(0);
+    setMalletScores([]);
+    setMalletForce(35);
+    setCableStep(0);
+    setCableMistakes(0);
+  };
+
+  // Loop de Animação suave (usando refs para direção -> sem reiniciar RAF a cada batida)
   useEffect(() => {
     if (phase !== 'PLAYING') return;
 
@@ -157,64 +220,55 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
     let lastTime = performance.now();
 
     const loop = (currentTime: number) => {
-      const delta = (currentTime - lastTime) / 1000;
+      const delta = Math.min(0.05, (currentTime - lastTime) / 1000);
       lastTime = currentTime;
 
-      // 1. Guilhotina / QC Móvel
       if (
         (order.enterpriseId === 'grafica' && activeMinigameMode === 1 && minigameStep === 2) ||
         (order.enterpriseId === 'marcenaria' && activeMinigameMode === 1) ||
         (order.enterpriseId === 'brinquedos' && activeMinigameMode === 2)
       ) {
         setGuillotinePos((prev) => {
-          let next = prev + guillotineDirection * delta * 115;
+          let next = prev + guillotineDirRef.current * delta * 105;
           if (next >= 100) {
             next = 100;
-            setGuillotineDirection(-1);
+            guillotineDirRef.current = -1;
           } else if (next <= 0) {
             next = 0;
-            setGuillotineDirection(1);
+            guillotineDirRef.current = 1;
           }
           return next;
         });
       }
 
-      // 2. Padaria: Forno assando
       if (order.enterpriseId === 'padaria' && activeMinigameMode === 1 && isBaking) {
-        setOvenTimer((prev) => {
-          if (prev >= 100) return 100;
-          return prev + delta * 24;
-        });
+        setOvenTimer((prev) => Math.min(100, prev + delta * 23));
       }
 
-      // 3. Assistência: Solda segura
       if (order.enterpriseId === 'assistencia' && activeMinigameMode === 1 && isSoldering) {
-        setSolderTimer((prev) => prev + delta * 50);
+        setSolderTimer((prev) => Math.min(140, prev + delta * 48));
       }
 
-      // 4. Gráfica - Modo 2: Prensa Térmica
       if (order.enterpriseId === 'grafica' && activeMinigameMode === 2 && isPressing) {
-        setPressTimer((prev) => prev + delta * 30);
+        setPressTimer((prev) => Math.min(110, prev + delta * 32));
       }
 
-      // 5. Padaria - Modo 2: Bico de Confeitar
       if (order.enterpriseId === 'padaria' && activeMinigameMode === 2) {
         setPipingPressure((prev) => {
-          let next = prev + pipingDirection * delta * 80;
+          let next = prev + pipingDirRef.current * delta * 82;
           if (next >= 100) {
             next = 100;
-            setPipingDirection(-1);
+            pipingDirRef.current = -1;
           } else if (next <= 0) {
             next = 0;
-            setPipingDirection(1);
+            pipingDirRef.current = 1;
           }
           return next;
         });
       }
 
-      // 6. Roupas - Modo 2: Vaporização
       if (order.enterpriseId === 'roupas' && activeMinigameMode === 2 && isSteaming) {
-        setSteamTimer((prev) => prev + delta * 40);
+        setSteamTimer((prev) => Math.min(110, prev + delta * 38));
       }
 
       animId = requestAnimationFrame(loop);
@@ -227,380 +281,372 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
     order.enterpriseId,
     activeMinigameMode,
     minigameStep,
-    guillotineDirection,
     isBaking,
     isSoldering,
     isPressing,
-    pipingDirection,
     isSteaming,
   ]);
 
-  // Finalização e Cálculo de Desempenho
-  const computeFinalResult = (rawScore: number) => {
-    const boostedScore = Math.min(100, Math.round(rawScore + qualityBonusMultiplier));
+  // Cálculo final de desempenho respeitando exigência do cliente + melhorias reais
+  const computeFinalResult = useCallback(
+    (rawScore: number) => {
+      const clampedRaw = Math.max(0, Math.min(100, Math.round(rawScore)));
+      const boostedScore = Math.min(100, clampedRaw + bonuses.qualityBonusPoints);
 
-    let band: MinigameBand = 'bom';
-    let feedbackMessage = '';
-    let wasteCost = 0;
-    let tipAmount = 0;
-    let reputationChange = 0;
+      const goodThreshold = order.minScoreForSuccess;
+      const excellentThreshold = Math.min(92, Math.max(82, goodThreshold + 12));
 
-    if (boostedScore >= 82) {
-      band = 'excelente';
-      tipAmount = Math.round(order.tipMax * (boostedScore / 100));
-      reputationChange = order.repGainOnSuccess + 2;
-      feedbackMessage =
-        'Execução magistral! O cliente ficou fascinado com o acabamento de primeira linha e deixou uma generosa gorjeta.';
-      sound.playStageUpgrade();
-    } else if (boostedScore >= 55) {
-      band = 'bom';
-      tipAmount = Math.round(order.tipMax * 0.3);
-      reputationChange = order.repGainOnSuccess;
-      feedbackMessage =
-        'Serviço bem executado dentro dos padrões esperados. O cliente aprovou a entrega com satisfação.';
-      sound.playCoin();
-    } else {
-      band = 'ruim';
-      wasteCost = Math.round(order.suppliesCost * 0.45);
-      reputationChange = -order.repLossOnFailure;
-      feedbackMessage =
-        'Houve falhas na execução e desperdício de insumos. O cliente notou imperfeições e reclamou do resultado.';
-      sound.playHammer();
-    }
+      let band: MinigameBand = 'bom';
+      let feedbackMessage = '';
+      let wasteCost = 0;
+      let tipAmount = 0;
+      let reputationChange = 0;
 
-    const grossRevenue = order.budget + tipAmount;
-    const netProfit = grossRevenue - order.suppliesCost - wasteCost;
+      if (boostedScore >= excellentThreshold) {
+        band = 'excelente';
+        tipAmount = Math.round(order.tipMax * (boostedScore / 100) * bonuses.tipMultiplier);
+        reputationChange = Math.round((order.repGainOnSuccess + 2) * reputationGainMultiplier);
+        feedbackMessage =
+          'Execução magistral! O cliente ficou fascinado com o acabamento de primeira linha e deixou uma generosa gorjeta.';
+        sound.playStageUpgrade();
+      } else if (boostedScore >= goodThreshold) {
+        band = 'bom';
+        tipAmount = Math.round(order.tipMax * 0.35 * bonuses.tipMultiplier);
+        reputationChange = Math.round(order.repGainOnSuccess * reputationGainMultiplier);
+        feedbackMessage =
+          'Serviço bem executado dentro dos padrões exigidos. O cliente aprovou a entrega com satisfação.';
+        sound.playSuccess();
+      } else {
+        band = 'ruim';
+        const baseWaste = order.suppliesCost * 0.45;
+        wasteCost = Math.round(baseWaste * (1 - bonuses.wasteReductionRatio));
+        reputationChange = -order.repLossOnFailure;
+        feedbackMessage = `O resultado (${boostedScore}/100) ficou abaixo da exigência de ${order.customerName} (mínimo ${goodThreshold}). Houve retrabalho e desperdício de insumos.`;
+        sound.playError();
+      }
 
-    const res: MinigameResult = {
-      score: boostedScore,
-      band,
-      grossRevenue,
-      netProfit,
-      tipAmount,
-      suppliesCost: order.suppliesCost,
-      wasteCost,
-      reputationChange,
-      feedbackMessage,
-    };
+      const marginBonus =
+        band !== 'ruim' ? Math.round(order.budget * bonuses.netMarginBonusRatio) : 0;
+      const grossRevenue = order.budget + tipAmount + marginBonus;
+      const netProfit = grossRevenue - order.suppliesCost - wasteCost;
 
-    setResult(res);
-    setPhase('RESULT');
-  };
+      setResult({
+        score: boostedScore,
+        band,
+        grossRevenue,
+        netProfit,
+        tipAmount,
+        suppliesCost: order.suppliesCost,
+        wasteCost,
+        reputationChange,
+        feedbackMessage,
+      });
+      setPhase('RESULT');
+    },
+    [order, bonuses, reputationGainMultiplier]
+  );
 
-  // --- Handlers dos Minigames ---
-  // 1. Gráfica Modo 1: CMYK & Guilhotina
+  // --- Handlers ---
   const handleGraficaStep1Confirm = () => {
     sound.playClick();
-    const diffC = Math.abs(cmykColor.c - targetCmyk.c);
-    const diffM = Math.abs(cmykColor.m - targetCmyk.m);
-    const diffY = Math.abs(cmykColor.y - targetCmyk.y);
+    const diffC = Math.abs(cmykColor.c - targets.cmyk.c);
+    const diffM = Math.abs(cmykColor.m - targets.cmyk.m);
+    const diffY = Math.abs(cmykColor.y - targets.cmyk.y);
     const avgDiff = (diffC + diffM + diffY) / 3;
-    const score1 = Math.max(0, Math.round(100 - avgDiff * 2));
+    const score1 = Math.max(0, Math.round(100 - avgDiff * 2.1));
     setStep1Score(score1);
     setMinigameStep(2);
   };
 
-  const handleGraficaCut = () => {
+  const handleGraficaCut = useCallback(() => {
     sound.playHammer();
     const distFromCenter = Math.abs(guillotinePos - 50);
-    const cutScore = Math.max(0, Math.round(100 - distFromCenter * 2.8));
+    const cutScore = Math.max(0, Math.round(100 - distFromCenter * 2.6));
     const finalScore = Math.round(step1Score * 0.4 + cutScore * 0.6);
     computeFinalResult(finalScore);
-  };
+  }, [guillotinePos, step1Score, computeFinalResult]);
 
-  // 1. Gráfica Modo 2: Prensa Térmica
   const handleGraficaPressFinish = () => {
     sound.playClean();
     setIsPressing(false);
-    // Ideal: pressTemp entre 180 e 200, pressTimer entre 60 e 90
-    const tempScore = Math.max(0, 100 - Math.abs(pressTemp - 190) * 2.5);
-    const timeScore = Math.max(0, 100 - Math.abs(pressTimer - 75) * 2);
-    const finalScore = Math.round(tempScore * 0.5 + timeScore * 0.5);
-    computeFinalResult(finalScore);
+    const tempScore = Math.max(0, 100 - Math.abs(pressTemp - targets.pressTemp) * 2.4);
+    const timeScore = Math.max(0, 100 - Math.abs(pressTimer - 75) * 2.1);
+    computeFinalResult(Math.round(tempScore * 0.45 + timeScore * 0.55));
   };
 
-  // 2. Assistência Modo 1: Solda
   const handleAssistenciaFinish = () => {
     sound.playClick();
-    if (selectedComponent !== faultyComponentIndex) {
-      computeFinalResult(35);
+    setIsSoldering(false);
+    if (selectedComponent !== targets.faultyComponent) {
+      computeFinalResult(30);
       return;
     }
-    const solderAccuracy = Math.max(0, 100 - Math.abs(solderTimer - 100) * 1.5);
+    const solderAccuracy = Math.max(0, 100 - Math.abs(solderTimer - 95) * 1.8);
     computeFinalResult(Math.round(solderAccuracy));
   };
 
-  // 2. Assistência Modo 2: Calibração Touch
-  const handleTouchCornerClick = (index: number) => {
-    sound.playClick();
-    const newCorners = [...touchCalibratedCorners, index];
-    setTouchCalibratedCorners(newCorners);
+  const handleTouchCornerClick = (cornerIdx: number) => {
+    const expectedCorner = targets.touchSequence[touchStep];
+    if (cornerIdx !== expectedCorner) {
+      sound.playError();
+      setTouchMistakes((m) => m + 1);
+      return;
+    }
+    sound.playSuccess();
+    const elapsedMs = performance.now() - touchStepStartRef.current;
+    // Rápido (<900ms) = 100, degrada suavemente até 65
+    const stepScore = Math.max(60, Math.min(100, Math.round(100 - Math.max(0, elapsedMs - 700) / 45)));
+    const nextScores = [...touchScores, stepScore];
+    setTouchScores(nextScores);
+    touchStepStartRef.current = performance.now();
 
-    if (newCorners.length >= 4) {
-      sound.playCoin();
-      computeFinalResult(95);
+    if (nextScores.length >= 4) {
+      const avg = nextScores.reduce((a, b) => a + b, 0) / 4;
+      const finalScore = Math.max(25, Math.round(avg - touchMistakes * 14));
+      computeFinalResult(finalScore);
     } else {
-      setTouchTargetIndex(newCorners.length);
+      setTouchStep((s) => s + 1);
     }
   };
 
-  // 3. Padaria Modo 1: Tirar do Forno
-  const handlePadariaTakeOut = () => {
+  const handlePadariaTakeOut = useCallback(() => {
     sound.playClean();
     setIsBaking(false);
     let score = 0;
-    if (ovenTimer < 60) {
-      score = 40;
-    } else if (ovenTimer > 92) {
-      score = 30;
+    if (ovenTimer < 62) {
+      score = Math.max(20, Math.round(ovenTimer * 0.7));
+    } else if (ovenTimer > 93) {
+      score = Math.max(15, Math.round(100 - (ovenTimer - 82) * 4.5));
     } else {
       const dist = Math.abs(ovenTimer - 82);
-      score = Math.max(0, Math.round(100 - dist * 4));
+      score = Math.max(45, Math.round(100 - dist * 3.8));
     }
     computeFinalResult(score);
-  };
+  }, [ovenTimer, computeFinalResult]);
 
-  // 3. Padaria Modo 2: Decoração de Bolos (Piping)
-  const handlePipingAction = () => {
+  const handlePipingAction = useCallback(() => {
     sound.playClean();
     const dist = Math.abs(pipingPressure - 50);
-    const accuracy = Math.max(0, 100 - dist * 2.5);
+    const accuracy = Math.max(0, Math.round(100 - dist * 2.5));
     const nextLayers = [...decoratedLayers, accuracy];
     setDecoratedLayers(nextLayers);
-
     if (nextLayers.length >= 3) {
       const avg = Math.round(nextLayers.reduce((a, b) => a + b, 0) / 3);
       computeFinalResult(avg);
     }
-  };
+  }, [pipingPressure, decoratedLayers, computeFinalResult]);
 
-  // 4. Mecânica Modo 1: Torque de Parafusos
   const handleTightenBolt = () => {
     sound.playHammer();
-    const pressureScore = Math.max(0, 100 - Math.abs(boltPressure - 80) * 2);
+    const pressureScore = Math.max(0, 100 - Math.abs(boltPressure - targets.boltTorque) * 2.2);
     const nextBolts = [...tightenedBolts, pressureScore];
     setTightenedBolts(nextBolts);
-
     if (nextBolts.length >= 4) {
       const avg = Math.round(nextBolts.reduce((a, b) => a + b, 0) / 4);
       computeFinalResult(avg);
     } else {
       setActiveBolt(activeBolt + 1);
-      setBoltPressure(20);
+      setBoltPressure(randInt(20, 45));
     }
   };
 
-  // 4. Mecânica Modo 2: Sangria de Freios
   const handleBrakePump = () => {
     sound.playClick();
-    setBrakePressure((prev) => Math.min(3.5, Number((prev + 0.4).toFixed(1))));
+    setBrakePressure((prev) => Math.min(3.6, Number((prev + 0.35).toFixed(2))));
   };
 
   const handleBrakePurge = () => {
     sound.playClean();
-    // Ideal: pressão entre 2.2 e 2.8 bar
-    const accuracy = Math.max(0, 100 - Math.abs(brakePressure - 2.5) * 50);
-    const purged = airBubblesPurged + 1;
-    setAirBubblesPurged(purged);
-
-    if (purged >= 3) {
-      computeFinalResult(Math.round(accuracy));
+    const accuracy = Math.max(0, Math.round(100 - Math.abs(brakePressure - 2.5) * 55));
+    const nextScores = [...brakeScores, accuracy];
+    setBrakeScores(nextScores);
+    if (nextScores.length >= 3) {
+      const avg = Math.round(nextScores.reduce((a, b) => a + b, 0) / 3);
+      computeFinalResult(avg);
     } else {
       setBrakePressure(1.0);
     }
   };
 
-  // 5. Fotografia Modo 1: Anel de Foco
   const handlePhotoSnap = () => {
     sound.playClean();
-    const dist = Math.abs(focusLevel - targetFocus);
-    const score = Math.max(0, Math.round(100 - dist * 2.5));
-    computeFinalResult(score);
+    const dist = Math.abs(focusLevel - targets.focusLevel);
+    computeFinalResult(Math.max(0, Math.round(100 - dist * 2.5)));
   };
 
-  // 5. Fotografia Modo 2: Iluminação de Estúdio
   const handleStudioLightSnap = () => {
     sound.playClean();
-    // Razão clássica ideal: Key Light ~75%, Fill Light ~35% (proporção 2:1 a 3:1)
-    const keyDiff = Math.abs(keyLightPower - 75);
-    const fillDiff = Math.abs(fillLightPower - 35);
-    const score = Math.max(0, Math.round(100 - (keyDiff + fillDiff) * 1.5));
-    computeFinalResult(score);
+    const keyDiff = Math.abs(keyLightPower - targets.keyLight);
+    const fillDiff = Math.abs(fillLightPower - targets.fillLight);
+    computeFinalResult(Math.max(0, Math.round(100 - (keyDiff + fillDiff) * 1.7)));
   };
 
-  // 6. Roupas Modo 1: Composição de Vitrine
   const handleFashionLookConfirm = () => {
     sound.playCoin();
-    // Look coordenado: combinações harmônicas de tons e estilos
-    let score = 70;
-    if (clothingTop === clothingBottom) score += 15;
-    if (clothingAccessory === clothingTop) score += 15;
+    const ideal = FASHION_BRIEFS[targets.fashionBriefIdx].ideal;
+    let matches = 0;
+    if (clothingTop === ideal[0]) matches++;
+    if (clothingBottom === ideal[1]) matches++;
+    if (clothingAccessory === ideal[2]) matches++;
+    // 3/3 = 96, 2/3 = 74, 1/3 = 52, 0/3 = 32
+    const score = 32 + matches * 21 + (matches === 3 ? 1 : 0);
     computeFinalResult(score);
   };
 
-  // 6. Roupas Modo 2: Vaporização Térmica
   const handleSteamingFinish = () => {
     sound.playClean();
     setIsSteaming(false);
-    // Ideal: steamTimer entre 65 e 85
     let score = 0;
-    if (steamTimer < 45) {
-      score = 45; // Tecido amarrotado
+    if (steamTimer < 50) {
+      score = Math.max(25, Math.round(steamTimer * 0.95));
     } else if (steamTimer > 95) {
-      score = 35; // Danificou o tecido
+      score = 32;
     } else {
-      const dist = Math.abs(steamTimer - 75);
-      score = Math.max(0, Math.round(100 - dist * 3));
+      score = Math.max(45, Math.round(100 - Math.abs(steamTimer - 75) * 3));
     }
     computeFinalResult(score);
   };
 
-  // 7. Marcenaria Modo 1: Corte na Serra
-  const handleWoodCutAction = () => {
+  const handleWoodCutAction = useCallback(() => {
     sound.playHammer();
     const dist = Math.abs(guillotinePos - 50);
-    const score = Math.max(0, Math.round(100 - dist * 2.6));
-    computeFinalResult(score);
-  };
+    computeFinalResult(Math.max(0, Math.round(100 - dist * 2.6)));
+  }, [guillotinePos, computeFinalResult]);
 
-  // 7. Marcenaria Modo 2: Encaixe Macho-Fêmea
   const handleMalletTap = () => {
     sound.playHammer();
-    // Força ideal: 75 N
-    const accuracy = Math.max(0, 100 - Math.abs(malletForce - 75) * 2.2);
-    const nextCount = jointSeatedCount + 1;
-    setJointSeatedCount(nextCount);
-
-    if (nextCount >= 3) {
-      computeFinalResult(Math.round(accuracy));
+    const accuracy = Math.max(0, Math.round(100 - Math.abs(malletForce - targets.malletForce) * 2.3));
+    const nextScores = [...malletScores, accuracy];
+    setMalletScores(nextScores);
+    if (nextScores.length >= 3) {
+      const avg = Math.round(nextScores.reduce((a, b) => a + b, 0) / 3);
+      computeFinalResult(avg);
     } else {
-      setMalletForce(35);
+      setMalletForce(randInt(25, 45));
     }
   };
 
-  // 8. Eletrônicos Modo 1: Pasta Térmica
   const handleThermalPasteConfirm = () => {
     sound.playClean();
-    // Quantidade ideal de pasta: 75 a 85
-    const dist = Math.abs(thermalPasteAmount - 80);
-    const score = Math.max(0, Math.round(100 - dist * 3));
-    computeFinalResult(score);
+    const dist = Math.abs(thermalPasteAmount - targets.thermalPaste);
+    computeFinalResult(Math.max(0, Math.round(100 - dist * 2.8)));
   };
 
-  // 8. Eletrônicos Modo 2: Cable Management
   const handleConnectCable = (cableIdx: number) => {
-    sound.playClick();
-    const updated = [...connectedCables, cableIdx];
-    setConnectedCables(updated);
-
-    if (updated.length >= 3) {
-      sound.playCoin();
-      computeFinalResult(96);
+    const expected = targets.cableSequence[cableStep];
+    if (cableIdx !== expected) {
+      sound.playError();
+      setCableMistakes((m) => m + 1);
+      return;
+    }
+    sound.playSuccess();
+    const nextStep = cableStep + 1;
+    setCableStep(nextStep);
+    if (nextStep >= 3) {
+      const finalScore = Math.max(35, 98 - cableMistakes * 18);
+      computeFinalResult(finalScore);
     }
   };
 
-  // 9. Brinquedos Modo 1: Engrenagens
   const handleGearsAlign = () => {
     sound.playClean();
-    // Alvo: gear1Angle em 60 e gear2Angle em 60
-    const diff1 = Math.abs(gear1Angle - 60);
-    const diff2 = Math.abs(gear2Angle - 60);
-    const score = Math.max(0, Math.round(100 - (diff1 + diff2) * 1.8));
-    computeFinalResult(score);
+    const diff1 = Math.abs(gear1Angle - targets.gear1);
+    const diff2 = Math.abs(gear2Angle - targets.gear2);
+    computeFinalResult(Math.max(0, Math.round(100 - (diff1 + diff2) * 1.9)));
   };
 
-  // 9. Brinquedos Modo 2: Embalagem & Laço
-  const handleRibbonTie = () => {
+  const handleRibbonTie = useCallback(() => {
     sound.playClean();
     const dist = Math.abs(guillotinePos - 50);
-    const score = Math.max(0, Math.round(100 - dist * 2.6));
-    computeFinalResult(score);
-  };
+    computeFinalResult(Math.max(0, Math.round(100 - dist * 2.6)));
+  }, [guillotinePos, computeFinalResult]);
 
-  // 10. Publicidade Modo 1: Copywriting
   const handleCopywritingConfirm = () => {
-    sound.playCoin();
     if (selectedHeadline === null || selectedBenefit === null || selectedCta === null) return;
-    // O melhor combo é Headline 1 (Curiosidade), Benefício 2 (Prova Social) e CTA 0 (Urgência)
-    let score = 65;
-    if (selectedHeadline === 1) score += 15;
-    if (selectedBenefit === 2) score += 10;
-    if (selectedCta === 0) score += 10;
+    sound.playCoin();
+    const ideal = COPY_BRIEFS[targets.copyBriefIdx].ideal;
+    let matches = 0;
+    if (selectedHeadline === ideal[0]) matches++;
+    if (selectedBenefit === ideal[1]) matches++;
+    if (selectedCta === ideal[2]) matches++;
+    const score = 34 + matches * 21 + (matches === 3 ? 1 : 0);
     computeFinalResult(score);
   };
 
-  // 10. Publicidade Modo 2: Grid & CTA Contrast
   const handleAdDesignConfirm = () => {
     sound.playClean();
-    // Grid ideal: 70%, Contraste: 85%
-    const distGrid = Math.abs(adGridSize - 70);
-    const distContrast = Math.abs(adCtaContrast - 85);
-    const score = Math.max(0, Math.round(100 - (distGrid + distContrast) * 1.6));
-    computeFinalResult(score);
+    const distGrid = Math.abs(adGridSize - targets.adGrid);
+    const distContrast = Math.abs(adCtaContrast - targets.adContrast);
+    computeFinalResult(Math.max(0, Math.round(100 - (distGrid + distContrast) * 1.8)));
   };
 
-  // Rótulos dos Modos por Negócio
+  // Suporte a teclado (Espaço / Enter) para minigames de timing
+  useEffect(() => {
+    if (phase !== 'PLAYING') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' && e.code !== 'Enter') return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'BUTTON')) return;
+
+      if (order.enterpriseId === 'grafica' && activeMinigameMode === 1 && minigameStep === 2) {
+        e.preventDefault();
+        handleGraficaCut();
+      } else if (order.enterpriseId === 'padaria' && activeMinigameMode === 1) {
+        e.preventDefault();
+        handlePadariaTakeOut();
+      } else if (order.enterpriseId === 'padaria' && activeMinigameMode === 2) {
+        e.preventDefault();
+        handlePipingAction();
+      } else if (order.enterpriseId === 'marcenaria' && activeMinigameMode === 1) {
+        e.preventDefault();
+        handleWoodCutAction();
+      } else if (order.enterpriseId === 'brinquedos' && activeMinigameMode === 2) {
+        e.preventDefault();
+        handleRibbonTie();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    phase,
+    order.enterpriseId,
+    activeMinigameMode,
+    minigameStep,
+    handleGraficaCut,
+    handlePadariaTakeOut,
+    handlePipingAction,
+    handleWoodCutAction,
+    handleRibbonTie,
+  ]);
+
   const getMinigameModesTitles = (entId: EnterpriseId): { mode1: string; mode2: string } => {
     switch (entId) {
       case 'grafica':
-        return {
-          mode1: '1. Calibração CMYK & Guilhotina',
-          mode2: '2. Prensa Térmica & DTF',
-        };
+        return { mode1: '1. Calibração CMYK & Guilhotina', mode2: '2. Prensa Térmica & DTF' };
       case 'assistencia':
-        return {
-          mode1: '1. Diagnóstico & Micro-Solda',
-          mode2: '2. Calibração de Touchscreen',
-        };
+        return { mode1: '1. Diagnóstico & Micro-Solda', mode2: '2. Calibração de Touchscreen' };
       case 'padaria':
-        return {
-          mode1: '1. Ponto Dourado do Forno',
-          mode2: '2. Confeitaria & Bico de Confeitar',
-        };
+        return { mode1: '1. Ponto Dourado do Forno', mode2: '2. Confeitaria & Bico de Confeitar' };
       case 'oficina':
-        return {
-          mode1: '1. Torqueamento de Cabeçote',
-          mode2: '2. Sangria de Freios Hidráulicos',
-        };
+        return { mode1: '1. Torqueamento de Cabeçote', mode2: '2. Sangria de Freios Hidráulicos' };
       case 'estudio':
-        return {
-          mode1: '1. Foco Óptico & Disparo',
-          mode2: '2. Iluminação & Flash Ratio',
-        };
+        return { mode1: '1. Foco Óptico & Disparo', mode2: '2. Iluminação & Flash Ratio' };
       case 'roupas':
-        return {
-          mode1: '1. Composição de Look & Vitrine',
-          mode2: '2. Vaporização de Tecidos Finos',
-        };
+        return { mode1: '1. Composição de Look & Vitrine', mode2: '2. Vaporização de Tecidos Finos' };
       case 'marcenaria':
-        return {
-          mode1: '1. Corte na Serra de Precisão',
-          mode2: '2. Encaixe Macho-Fêmea & Macete',
-        };
+        return { mode1: '1. Corte na Serra de Precisão', mode2: '2. Encaixe Macho-Fêmea & Macete' };
       case 'eletronicos':
-        return {
-          mode1: '1. Dosagem de Pasta Térmica',
-          mode2: '2. Roteamento de Cabos & Benchmark',
-        };
+        return { mode1: '1. Dosagem de Pasta Térmica', mode2: '2. Roteamento de Cabos & Benchmark' };
       case 'brinquedos':
-        return {
-          mode1: '1. Montagem de Engrenagens',
-          mode2: '2. Embalagem de Presente & Laço',
-        };
+        return { mode1: '1. Montagem de Engrenagens', mode2: '2. Embalagem de Presente & Laço' };
       case 'publicidade':
-        return {
-          mode1: '1. Redação de Copy Viral',
-          mode2: '2. Grid & Contraste do Botão CTA',
-        };
-      default:
-        return {
-          mode1: '1. Controle de Qualidade',
-          mode2: '2. Inspeção de Acabamento',
-        };
+        return { mode1: '1. Redação de Copy Viral', mode2: '2. Grid & Contraste do Botão CTA' };
     }
   };
 
   const modeTitles = getMinigameModesTitles(order.enterpriseId);
+  const fashionBrief = FASHION_BRIEFS[targets.fashionBriefIdx];
+  const copyBrief = COPY_BRIEFS[targets.copyBriefIdx];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-xs p-4 sm:p-6 animate-in fade-in duration-200">
@@ -629,17 +675,13 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
         {/* FASE 1: O MINIGAME EM EXECUÇÃO */}
         {phase === 'PLAYING' && (
           <div className="space-y-6">
-            {/* Seletor de Opções de Minigame (Modo 1 vs Modo 2) */}
             <div className="space-y-2">
               <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
                 Escolha a Técnica de Produção:
               </span>
               <div className="grid grid-cols-2 gap-2 bg-slate-950 p-1.5 rounded-xl border border-slate-800">
                 <button
-                  onClick={() => {
-                    sound.playClick();
-                    setActiveMinigameMode(1);
-                  }}
+                  onClick={() => handleSwitchMode(1)}
                   className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer text-center ${
                     activeMinigameMode === 1
                       ? 'bg-sky-600 text-white shadow-md'
@@ -650,10 +692,7 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                 </button>
 
                 <button
-                  onClick={() => {
-                    sound.playClick();
-                    setActiveMinigameMode(2);
-                  }}
+                  onClick={() => handleSwitchMode(2)}
                   className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer text-center ${
                     activeMinigameMode === 2
                       ? 'bg-sky-600 text-white shadow-md'
@@ -665,18 +704,17 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
               </div>
             </div>
 
-            <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 text-xs text-slate-300 flex items-center justify-between">
+            <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2">
               <span>
-                Exigência do Cliente: <strong className="text-amber-300">{order.tolerance}</strong>
+                Exigência: <strong className="text-amber-300">{order.tolerance}</strong>{' '}
+                <span className="text-slate-500">(Nota mín. {order.minScoreForSuccess})</span>
               </span>
-              <span className="text-sky-300 font-mono-numbers">
-                Bônus de Equipamento: +{qualityBonusMultiplier}%
+              <span className="text-sky-300 font-mono-numbers font-semibold">
+                Bônus de Qualidade: +{bonuses.qualityBonusPoints} pts
               </span>
             </div>
 
-            {/* ========================================================
-                1. GRÁFICA E PERSONALIZADOS
-               ======================================================== */}
+            {/* 1. GRÁFICA */}
             {order.enterpriseId === 'grafica' && (
               <div className="space-y-5">
                 {activeMinigameMode === 1 ? (
@@ -686,7 +724,7 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                         Passo 1/2: Calibração de Cores CMYK
                       </span>
                       <p className="text-xs text-slate-400">
-                        Ajuste os canais Ciano, Magenta e Amarelo para aproximar a cor da prova de impressão do cliente:
+                        Ajuste Ciano, Magenta e Amarelo para aproximar a cor da prova de impressão do cliente:
                       </p>
 
                       <div className="flex items-center gap-4 p-4 bg-slate-950 rounded-xl border border-slate-800">
@@ -695,11 +733,10 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                           <div
                             className="w-full h-16 rounded-lg border border-slate-700 shadow-inner"
                             style={{
-                              backgroundColor: `rgb(${Math.round(255 * (1 - targetCmyk.c / 100))}, ${Math.round(255 * (1 - targetCmyk.m / 100))}, ${Math.round(255 * (1 - targetCmyk.y / 100))})`,
+                              backgroundColor: `rgb(${Math.round(255 * (1 - targets.cmyk.c / 100))}, ${Math.round(255 * (1 - targets.cmyk.m / 100))}, ${Math.round(255 * (1 - targets.cmyk.y / 100))})`,
                             }}
                           />
                         </div>
-
                         <div className="text-center flex-1">
                           <span className="text-[11px] text-slate-400 block mb-1">Sua Mistura</span>
                           <div
@@ -725,7 +762,6 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                             className="w-full accent-cyan-400 cursor-pointer"
                           />
                         </div>
-
                         <div>
                           <div className="flex justify-between text-slate-400 mb-1">
                             <span>Magenta (M): {cmykColor.m}%</span>
@@ -739,7 +775,6 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                             className="w-full accent-pink-500 cursor-pointer"
                           />
                         </div>
-
                         <div>
                           <div className="flex justify-between text-slate-400 mb-1">
                             <span>Amarelo (Y): {cmykColor.y}%</span>
@@ -768,7 +803,7 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                         Passo 2/2: Corte Preciso na Guilhotina
                       </span>
                       <p className="text-xs text-slate-400">
-                        Pressione <strong>"Cortar na Marca!"</strong> quando a lâmina estiver alinhada com a zona verde de sangria:
+                        Pressione <strong>"Cortar na Marca!"</strong> (ou tecla <kbd className="px-1.5 py-0.5 bg-slate-800 rounded text-[10px]">Espaço</kbd>) quando a lâmina estiver na zona verde:
                       </p>
 
                       <div className="relative w-full h-16 bg-slate-950 rounded-xl border border-slate-800 overflow-hidden">
@@ -776,9 +811,8 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-[10px] font-bold text-emerald-400 pointer-events-none">
                           MARCA DE CORTE
                         </div>
-
                         <div
-                          className="absolute top-0 bottom-0 w-1 bg-red-500 shadow-md shadow-red-500 transition-none"
+                          className="absolute top-0 bottom-0 w-1.5 bg-red-500 shadow-md shadow-red-500 transition-none"
                           style={{ left: `${guillotinePos}%` }}
                         />
                       </div>
@@ -793,19 +827,20 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                     </div>
                   )
                 ) : (
-                  /* Modo 2: Prensa Térmica DTF */
                   <div className="space-y-4">
                     <span className="text-xs font-bold text-amber-400 uppercase tracking-wider block">
                       Transferência Térmica DTF em Tecido
                     </span>
                     <p className="text-xs text-slate-400">
-                      Ajuste a temperatura para 190°C e segure a alavanca da prensa térmica pelo tempo ideal de cura:
+                      Ajuste a temperatura para <strong>{targets.pressTemp}°C</strong> e segure a alavanca até atingir a faixa verde (65–85%):
                     </p>
 
                     <div className="space-y-2">
                       <div className="flex justify-between text-xs text-slate-400">
                         <span>Temperatura da Prensa:</span>
-                        <span className="font-mono-numbers text-amber-400 font-bold">{pressTemp}°C (Alvo: 190°C)</span>
+                        <span className="font-mono-numbers text-amber-400 font-bold">
+                          {pressTemp}°C (Alvo: {targets.pressTemp}°C)
+                        </span>
                       </div>
                       <input
                         type="range"
@@ -819,28 +854,30 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
 
                     <div className="space-y-2">
                       <div className="flex justify-between text-xs text-slate-400">
-                        <span>Tempo de Pressão:</span>
-                        <span className="font-mono-numbers text-emerald-400 font-bold">{Math.round(pressTimer)}s</span>
+                        <span>Cura Térmica:</span>
+                        <span className="font-mono-numbers text-emerald-400 font-bold">
+                          {Math.round(pressTimer)}% (Ideal: 75%)
+                        </span>
                       </div>
-                      <div className="w-full h-3 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+                      <div className="relative w-full h-4 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+                        <div className="absolute top-0 bottom-0 left-[65%] w-[20%] bg-emerald-500/25 border-x border-emerald-400/70 z-10 pointer-events-none" />
                         <div
                           className="h-full bg-gradient-to-r from-amber-500 to-emerald-400"
-                          style={{ width: `${Math.min(100, (pressTimer / 100) * 100)}%` }}
+                          style={{ width: `${Math.min(100, pressTimer)}%` }}
                         />
                       </div>
                     </div>
 
                     <div className="flex gap-3">
                       <button
-                        onMouseDown={() => setIsPressing(true)}
-                        onMouseUp={() => setIsPressing(false)}
-                        onTouchStart={() => setIsPressing(true)}
-                        onTouchEnd={() => setIsPressing(false)}
+                        onPointerDown={() => setIsPressing(true)}
+                        onPointerUp={() => setIsPressing(false)}
+                        onPointerLeave={() => setIsPressing(false)}
+                        onPointerCancel={() => setIsPressing(false)}
                         className="flex-1 py-3 bg-amber-600 active:bg-amber-500 text-white font-bold text-xs rounded-xl cursor-pointer select-none"
                       >
                         Segurar Alavanca da Prensa
                       </button>
-
                       <button
                         onClick={handleGraficaPressFinish}
                         className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl cursor-pointer"
@@ -853,9 +890,7 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
               </div>
             )}
 
-            {/* ========================================================
-                2. ASSISTÊNCIA TÉCNICA
-               ======================================================== */}
+            {/* 2. ASSISTÊNCIA TÉCNICA */}
             {order.enterpriseId === 'assistencia' && (
               <div className="space-y-4">
                 {activeMinigameMode === 1 ? (
@@ -864,12 +899,12 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                       Diagnóstico na Placa & Micro-Soldagem
                     </span>
                     <p className="text-xs text-slate-400">
-                      Clique no componente em curto (0.2V) e segure o ferro de solda por 2 segundos:
+                      Teste os chips para achar o componente em curto (0.2V), aqueça o ferro até a zona ideal (85–105°C) e conclua o reparo:
                     </p>
 
                     <div className="grid grid-cols-4 gap-3 p-4 bg-slate-950 rounded-xl border border-slate-800">
                       {[0, 1, 2, 3].map((idx) => {
-                        const isDefective = idx === faultyComponentIndex;
+                        const isDefective = idx === targets.faultyComponent;
                         const isChosen = selectedComponent === idx;
                         return (
                           <button
@@ -880,13 +915,17 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                             }}
                             className={`p-4 rounded-lg border text-center transition-all cursor-pointer ${
                               isChosen
-                                ? 'bg-blue-900/60 border-blue-400 ring-2 ring-blue-400'
+                                ? isDefective
+                                  ? 'bg-red-950/60 border-red-400 ring-2 ring-red-400'
+                                  : 'bg-blue-900/60 border-blue-400 ring-2 ring-blue-400'
                                 : 'bg-slate-900 border-slate-800 hover:border-slate-700'
                             }`}
                           >
                             <span className="text-[11px] font-bold text-slate-300 block mb-1">Chip #{idx + 1}</span>
                             <span
-                              className={`text-[10px] font-mono-numbers ${isChosen ? 'text-blue-300' : 'text-slate-500'}`}
+                              className={`text-[10px] font-mono-numbers ${
+                                isChosen ? (isDefective ? 'text-red-300 font-bold' : 'text-emerald-300') : 'text-slate-500'
+                              }`}
                             >
                               {isChosen ? (isDefective ? 'Curto (0.2V)' : 'OK (3.3V)') : 'Testar'}
                             </span>
@@ -900,28 +939,28 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                         <div className="flex justify-between text-xs text-slate-400">
                           <span>Temperatura da Solda:</span>
                           <span className="font-mono-numbers text-amber-400 font-bold">
-                            {Math.round(solderTimer)}°C
+                            {Math.round(solderTimer)}°C (Ideal: 95°C)
                           </span>
                         </div>
 
-                        <div className="w-full h-3 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+                        <div className="relative w-full h-4 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+                          <div className="absolute top-0 bottom-0 left-[68%] w-[16%] bg-emerald-500/30 border-x border-emerald-400 z-10 pointer-events-none" />
                           <div
-                            className="h-full bg-amber-500 transition-all duration-75"
-                            style={{ width: `${Math.min(100, (solderTimer / 120) * 100)}%` }}
+                            className="h-full bg-amber-500 transition-none"
+                            style={{ width: `${Math.min(100, (solderTimer / 125) * 100)}%` }}
                           />
                         </div>
 
                         <div className="flex gap-3">
                           <button
-                            onMouseDown={() => setIsSoldering(true)}
-                            onMouseUp={() => setIsSoldering(false)}
-                            onTouchStart={() => setIsSoldering(true)}
-                            onTouchEnd={() => setIsSoldering(false)}
+                            onPointerDown={() => setIsSoldering(true)}
+                            onPointerUp={() => setIsSoldering(false)}
+                            onPointerLeave={() => setIsSoldering(false)}
+                            onPointerCancel={() => setIsSoldering(false)}
                             className="flex-1 py-2.5 bg-amber-600 active:bg-amber-500 text-white font-bold text-xs rounded-xl cursor-pointer select-none"
                           >
                             Segurar Ferro de Solda
                           </button>
-
                           <button
                             onClick={handleAssistenciaFinish}
                             className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl cursor-pointer"
@@ -933,88 +972,57 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                     )}
                   </div>
                 ) : (
-                  /* Modo 2: Calibração Touch */
                   <div className="space-y-4">
                     <span className="text-xs font-bold text-sky-400 uppercase tracking-wider block">
                       Substituição de Tela & Calibração Touchscreen
                     </span>
                     <p className="text-xs text-slate-400">
-                      Toque nos 4 sensores destacados na tela para testar a resposta do digitalizador:
+                      Toque rapidamente no sensor azul pulsante na ordem certa! Cliques errados reduzem a precisão.
                     </p>
 
                     <div className="relative w-full h-44 bg-slate-950 rounded-2xl border-2 border-slate-700 p-3 flex flex-col justify-between">
-                      <div className="flex justify-between">
-                        <button
-                          onClick={() => handleTouchCornerClick(0)}
-                          disabled={touchCalibratedCorners.includes(0)}
-                          className={`w-10 h-10 rounded-xl border flex items-center justify-center font-bold text-xs transition-all cursor-pointer ${
-                            touchCalibratedCorners.includes(0)
-                              ? 'bg-emerald-950 border-emerald-500 text-emerald-400'
-                              : touchTargetIndex === 0
-                              ? 'bg-sky-500 border-white text-white animate-bounce'
-                              : 'bg-slate-900 border-slate-800 text-slate-600'
-                          }`}
-                        >
-                          {touchCalibratedCorners.includes(0) ? <Check className="w-5 h-5" /> : '1'}
-                        </button>
-
-                        <button
-                          onClick={() => handleTouchCornerClick(1)}
-                          disabled={touchCalibratedCorners.includes(1)}
-                          className={`w-10 h-10 rounded-xl border flex items-center justify-center font-bold text-xs transition-all cursor-pointer ${
-                            touchCalibratedCorners.includes(1)
-                              ? 'bg-emerald-950 border-emerald-500 text-emerald-400'
-                              : touchTargetIndex === 1
-                              ? 'bg-sky-500 border-white text-white animate-bounce'
-                              : 'bg-slate-900 border-slate-800 text-slate-600'
-                          }`}
-                        >
-                          {touchCalibratedCorners.includes(1) ? <Check className="w-5 h-5" /> : '2'}
-                        </button>
-                      </div>
-
-                      <div className="text-center text-xs text-slate-500 font-mono-numbers">
-                        Calibrados: {touchCalibratedCorners.length}/4 cantos
-                      </div>
-
-                      <div className="flex justify-between">
-                        <button
-                          onClick={() => handleTouchCornerClick(2)}
-                          disabled={touchCalibratedCorners.includes(2)}
-                          className={`w-10 h-10 rounded-xl border flex items-center justify-center font-bold text-xs transition-all cursor-pointer ${
-                            touchCalibratedCorners.includes(2)
-                              ? 'bg-emerald-950 border-emerald-500 text-emerald-400'
-                              : touchTargetIndex === 2
-                              ? 'bg-sky-500 border-white text-white animate-bounce'
-                              : 'bg-slate-900 border-slate-800 text-slate-600'
-                          }`}
-                        >
-                          {touchCalibratedCorners.includes(2) ? <Check className="w-5 h-5" /> : '3'}
-                        </button>
-
-                        <button
-                          onClick={() => handleTouchCornerClick(3)}
-                          disabled={touchCalibratedCorners.includes(3)}
-                          className={`w-10 h-10 rounded-xl border flex items-center justify-center font-bold text-xs transition-all cursor-pointer ${
-                            touchCalibratedCorners.includes(3)
-                              ? 'bg-emerald-950 border-emerald-500 text-emerald-400'
-                              : touchTargetIndex === 3
-                              ? 'bg-sky-500 border-white text-white animate-bounce'
-                              : 'bg-slate-900 border-slate-800 text-slate-600'
-                          }`}
-                        >
-                          {touchCalibratedCorners.includes(3) ? <Check className="w-5 h-5" /> : '4'}
-                        </button>
-                      </div>
+                      {[
+                        [0, 1],
+                        [2, 3],
+                      ].map((row, rIdx) => (
+                        <React.Fragment key={rIdx}>
+                          {rIdx === 1 && (
+                            <div className="text-center text-xs text-slate-400 font-mono-numbers">
+                              Calibrados: {touchStep}/4 · Erros: <span className={touchMistakes > 0 ? 'text-red-400' : 'text-emerald-400'}>{touchMistakes}</span>
+                            </div>
+                          )}
+                          <div className="flex justify-between">
+                            {row.map((cornerIdx) => {
+                              const orderPos = targets.touchSequence.indexOf(cornerIdx);
+                              const isDone = orderPos < touchStep;
+                              const isCurrent = orderPos === touchStep;
+                              return (
+                                <button
+                                  key={cornerIdx}
+                                  onClick={() => handleTouchCornerClick(cornerIdx)}
+                                  disabled={isDone}
+                                  className={`w-11 h-11 rounded-xl border flex items-center justify-center font-bold text-xs transition-all cursor-pointer ${
+                                    isDone
+                                      ? 'bg-emerald-950 border-emerald-500 text-emerald-400'
+                                      : isCurrent
+                                      ? 'bg-sky-500 border-white text-white animate-bounce shadow-lg shadow-sky-500/40'
+                                      : 'bg-slate-900 border-slate-800 text-slate-500 hover:border-slate-700'
+                                  }`}
+                                >
+                                  {isDone ? <Check className="w-5 h-5" /> : orderPos + 1}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </React.Fragment>
+                      ))}
                     </div>
                   </div>
                 )}
               </div>
             )}
 
-            {/* ========================================================
-                3. PADARIA E CONFEITARIA
-               ======================================================== */}
+            {/* 3. PADARIA */}
             {order.enterpriseId === 'padaria' && (
               <div className="space-y-4">
                 {activeMinigameMode === 1 ? (
@@ -1023,15 +1031,14 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                       Ponto do Forno & Crosta Dourada
                     </span>
                     <p className="text-xs text-slate-400">
-                      O lote está assando no forno. Pressione <strong>"Tirar do Forno!"</strong> exatamente na faixa dourada ideal antes que queime:
+                      Pressione <strong>"Tirar do Forno!"</strong> (ou <kbd className="px-1.5 py-0.5 bg-slate-800 rounded text-[10px]">Espaço</kbd>) na faixa dourada antes de queimar:
                     </p>
 
                     <div className="relative w-full h-12 bg-slate-950 rounded-xl border border-slate-800 overflow-hidden">
-                      <div className="absolute top-0 bottom-0 left-[75%] w-[13%] bg-amber-500/30 border-x border-amber-400" />
-                      <div className="absolute top-1/2 left-[81%] -translate-x-1/2 -translate-y-1/2 text-[9px] font-bold text-amber-400 pointer-events-none">
+                      <div className="absolute top-0 bottom-0 left-[75%] w-[14%] bg-amber-500/30 border-x border-amber-400 z-10 pointer-events-none" />
+                      <div className="absolute top-1/2 left-[82%] -translate-x-1/2 -translate-y-1/2 text-[9px] font-bold text-amber-300 z-20 pointer-events-none">
                         DOURADO
                       </div>
-
                       <div
                         className="h-full bg-gradient-to-r from-amber-600 to-yellow-400 transition-none"
                         style={{ width: `${ovenTimer}%` }}
@@ -1039,7 +1046,8 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                     </div>
 
                     <div className="text-center text-xs text-slate-400 font-mono-numbers">
-                      Tempo no Forno: {Math.round(ovenTimer)}% ({ovenTimer < 60 ? 'Cru' : ovenTimer < 90 ? 'Assando Bem' : 'Risco de Queimar!'})
+                      Tempo no Forno: {Math.round(ovenTimer)}% (
+                      {ovenTimer < 62 ? 'Cru' : ovenTimer < 90 ? 'Ponto Ideal' : 'Risco de Queimar!'})
                     </div>
 
                     <button
@@ -1051,13 +1059,12 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                     </button>
                   </div>
                 ) : (
-                  /* Modo 2: Piping de Confeitaria */
                   <div className="space-y-4">
                     <span className="text-xs font-bold text-pink-400 uppercase tracking-wider block">
-                      Decoração de Bolos com Bico de Confeitar ({decoratedLayers.length}/3 camadas)
+                      Decoração com Bico de Confeitar ({decoratedLayers.length}/3 camadas)
                     </span>
                     <p className="text-xs text-slate-400">
-                      Pressione <strong>"Aplicar Cobertura"</strong> quando a pressão do bico estiver na faixa verde central:
+                      Pressione <strong>"Aplicar Cobertura"</strong> (ou <kbd className="px-1.5 py-0.5 bg-slate-800 rounded text-[10px]">Espaço</kbd>) na faixa central:
                     </p>
 
                     <div className="relative w-full h-12 bg-slate-950 rounded-xl border border-slate-800 overflow-hidden">
@@ -1080,9 +1087,7 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
               </div>
             )}
 
-            {/* ========================================================
-                4. OFICINA MECÂNICA
-               ======================================================== */}
+            {/* 4. OFICINA MECÂNICA */}
             {order.enterpriseId === 'oficina' && (
               <div className="space-y-4">
                 {activeMinigameMode === 1 ? (
@@ -1091,13 +1096,15 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                       Aperto de Parafusos com Torquímetro ({activeBolt + 1}/4)
                     </span>
                     <p className="text-xs text-slate-400">
-                      Ajuste a pressão do torquímetro para atingir a zona de 80 N·m e aperte o parafuso:
+                      Calibre o torquímetro para exatamente <strong>{targets.boltTorque} N·m</strong> em cada um dos 4 parafusos:
                     </p>
 
                     <div className="space-y-2">
                       <div className="flex justify-between text-xs text-slate-400">
-                        <span>Torque:</span>
-                        <span className="font-mono-numbers text-white font-bold">{boltPressure} N·m (Alvo: 80 N·m)</span>
+                        <span>Torque Atual:</span>
+                        <span className="font-mono-numbers text-white font-bold">
+                          {boltPressure} N·m (Alvo: {targets.boltTorque} N·m)
+                        </span>
                       </div>
                       <input
                         type="range"
@@ -1117,22 +1124,30 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                     </button>
                   </div>
                 ) : (
-                  /* Modo 2: Sangria de Freios */
                   <div className="space-y-4">
                     <span className="text-xs font-bold text-red-400 uppercase tracking-wider block">
-                      Sangria & Pressurização de Freios Hidráulicos ({airBubblesPurged}/3 ciclos)
+                      Sangria de Freios Hidráulicos ({brakeScores.length}/3 ciclos)
                     </span>
                     <p className="text-xs text-slate-400">
-                      Bombeie o pedal para atingir entre 2.2 e 2.8 bar e clique em <strong>"Expelir Ar"</strong>:
+                      Bombeie o pedal até a faixa verde (2.2 a 2.8 bar) e expila o ar em todos os 3 ciclos:
                     </p>
 
-                    <div className="p-4 bg-slate-950 rounded-xl border border-slate-800 text-center space-y-2">
-                      <span className="text-slate-400 text-xs block">Pressão no Manômetro</span>
-                      <span className="text-2xl font-bold font-mono-numbers text-red-400">
-                        {brakePressure.toFixed(1)} BAR
-                      </span>
-                      <span className="text-[11px] text-slate-500 block">
-                        Faixa de Sangria Segura: 2.2 a 2.8 bar
+                    <div className="p-4 bg-slate-950 rounded-xl border border-slate-800 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400 text-xs">Pressão no Manômetro</span>
+                        <span className="text-xl font-bold font-mono-numbers text-red-400">
+                          {brakePressure.toFixed(2)} BAR
+                        </span>
+                      </div>
+                      <div className="relative w-full h-3.5 bg-slate-900 rounded-full overflow-hidden border border-slate-800">
+                        <div className="absolute top-0 bottom-0 left-[61%] w-[17%] bg-emerald-500/35 border-x border-emerald-400 z-10" />
+                        <div
+                          className="h-full bg-red-500 transition-all"
+                          style={{ width: `${Math.min(100, (brakePressure / 3.6) * 100)}%` }}
+                        />
+                      </div>
+                      <span className="text-[11px] text-slate-500 block text-center">
+                        Faixa de Sangria Segura: 2.2 a 2.8 bar (Ideal: 2.5 bar)
                       </span>
                     </div>
 
@@ -1141,14 +1156,13 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                         onClick={handleBrakePump}
                         className="flex-1 py-3 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl cursor-pointer"
                       >
-                        Bombear Pedal (+0.4 bar)
+                        Bombear Pedal (+0.35 bar)
                       </button>
-
                       <button
                         onClick={handleBrakePurge}
                         className="flex-1 py-3 bg-red-600 hover:bg-red-500 text-white font-bold text-xs rounded-xl cursor-pointer"
                       >
-                        Expelir Bolhas de Ar
+                        Expelir Bolhas ({brakeScores.length + 1}/3)
                       </button>
                     </div>
                   </div>
@@ -1156,9 +1170,7 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
               </div>
             )}
 
-            {/* ========================================================
-                5. ESTÚDIO FOTOGRÁFICO
-               ======================================================== */}
+            {/* 5. ESTÚDIO FOTOGRÁFICO */}
             {order.enterpriseId === 'estudio' && (
               <div className="space-y-4">
                 {activeMinigameMode === 1 ? (
@@ -1167,15 +1179,15 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                       Ajuste de Foco & Enquadramento Óptico
                     </span>
                     <p className="text-xs text-slate-400">
-                      Gire o anel de foco até a imagem atingir a nitidez perfeita e dispare o obturador:
+                      Gire o anel de foco até o texto da prévia ficar perfeitamente nítido e dispare o obturador:
                     </p>
 
                     <div className="relative w-full h-28 bg-slate-950 rounded-xl border border-slate-800 flex items-center justify-center overflow-hidden">
                       <div
                         className="text-white font-extrabold text-lg tracking-wider transition-all"
-                        style={{ filter: `blur(${Math.abs(focusLevel - targetFocus) * 0.15}px)` }}
+                        style={{ filter: `blur(${Math.abs(focusLevel - targets.focusLevel) * 0.16}px)` }}
                       >
-                        RETRATO CORPORATIVO FINE ART
+                        RETRATO FINE ART · F/1.8
                       </div>
                     </div>
 
@@ -1203,19 +1215,18 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                     </button>
                   </div>
                 ) : (
-                  /* Modo 2: Balanço de Luz de Estúdio */
                   <div className="space-y-4">
                     <span className="text-xs font-bold text-teal-400 uppercase tracking-wider block">
                       Iluminação & Balanço de Flash de Estúdio
                     </span>
                     <p className="text-xs text-slate-400">
-                      Equilibre a Luz Principal (Key Light ~75%) com a Luz de Preenchimento (Fill Light ~35%):
+                      Equilibre a Luz Principal em <strong>{targets.keyLight}%</strong> e a Luz de Preenchimento em <strong>{targets.fillLight}%</strong>:
                     </p>
 
                     <div className="space-y-3">
                       <div>
                         <div className="flex justify-between text-xs text-slate-400 mb-1">
-                          <span>Luz Principal (Key Light): {keyLightPower}%</span>
+                          <span>Luz Principal (Key Light): {keyLightPower}% (Alvo: {targets.keyLight}%)</span>
                         </div>
                         <input
                           type="range"
@@ -1226,10 +1237,9 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                           className="w-full accent-teal-400 cursor-pointer"
                         />
                       </div>
-
                       <div>
                         <div className="flex justify-between text-xs text-slate-400 mb-1">
-                          <span>Luz de Preenchimento (Fill Light): {fillLightPower}%</span>
+                          <span>Luz de Preenchimento (Fill Light): {fillLightPower}% (Alvo: {targets.fillLight}%)</span>
                         </div>
                         <input
                           type="range"
@@ -1253,24 +1263,23 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
               </div>
             )}
 
-            {/* ========================================================
-                6. LOJA DE ROUPAS
-               ======================================================== */}
+            {/* 6. LOJA DE ROUPAS */}
             {order.enterpriseId === 'roupas' && (
               <div className="space-y-4">
                 {activeMinigameMode === 1 ? (
                   <div className="space-y-4">
                     <span className="text-xs font-bold text-indigo-400 uppercase tracking-wider block">
-                      Composição de Vitrine & Combinação de Look
+                      Composição de Vitrine & Briefing do Cliente
                     </span>
-                    <p className="text-xs text-slate-400">
-                      Selecione as peças para harmonizar a paleta visual e compor o manequim de destaque:
-                    </p>
+                    <div className="p-3 bg-indigo-950/40 border border-indigo-500/40 rounded-xl text-xs">
+                      <span className="font-bold text-indigo-300 block">Estilo Pedido: {fashionBrief.name}</span>
+                      <span className="text-slate-300">{fashionBrief.hint}</span>
+                    </div>
 
                     <div className="grid grid-cols-3 gap-3">
                       <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 space-y-2">
                         <span className="text-[11px] text-slate-400 block font-semibold">Peça Superior</span>
-                        {['Blazer Alfaiataria', 'Camisa Linho', 'Jaqueta Streetwear'].map((label, idx) => (
+                        {['Blazer Alfaiataria', 'Camisa de Linho', 'Jaqueta Streetwear'].map((label, idx) => (
                           <button
                             key={idx}
                             onClick={() => {
@@ -1285,7 +1294,6 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                           </button>
                         ))}
                       </div>
-
                       <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 space-y-2">
                         <span className="text-[11px] text-slate-400 block font-semibold">Peça Inferior</span>
                         {['Calça Alfaiataria', 'Calça Jeans Slim', 'Bermuda Cargo'].map((label, idx) => (
@@ -1303,10 +1311,9 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                           </button>
                         ))}
                       </div>
-
                       <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 space-y-2">
                         <span className="text-[11px] text-slate-400 block font-semibold">Acessório</span>
-                        {['Lenço de Seda', 'Cinto Couro', 'Boné Casual'].map((label, idx) => (
+                        {['Lenço de Seda', 'Cinto de Couro', 'Boné Casual'].map((label, idx) => (
                           <button
                             key={idx}
                             onClick={() => {
@@ -1314,9 +1321,7 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                               setClothingAccessory(idx);
                             }}
                             className={`w-full p-2 text-xs rounded-lg text-left transition-all cursor-pointer ${
-                              clothingAccessory === idx
-                                ? 'bg-indigo-600 text-white font-bold'
-                                : 'bg-slate-900 text-slate-400'
+                              clothingAccessory === idx ? 'bg-indigo-600 text-white font-bold' : 'bg-slate-900 text-slate-400'
                             }`}
                           >
                             {label}
@@ -1333,21 +1338,23 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                     </button>
                   </div>
                 ) : (
-                  /* Modo 2: Vaporização Térmica */
                   <div className="space-y-4">
                     <span className="text-xs font-bold text-indigo-400 uppercase tracking-wider block">
                       Vaporização Térmica & Vinco Perfeito
                     </span>
                     <p className="text-xs text-slate-400">
-                      Segure o vaporizador para remover todos os vincos da peça sem queimar a fibra têxtil:
+                      Segure o vaporizador até atingir a faixa verde (65% a 85%) sem superaquecer a fibra:
                     </p>
 
                     <div className="space-y-2">
                       <div className="flex justify-between text-xs text-slate-400">
                         <span>Grau de Passadoria:</span>
-                        <span className="font-mono-numbers text-indigo-400 font-bold">{Math.round(steamTimer)}%</span>
+                        <span className="font-mono-numbers text-indigo-400 font-bold">
+                          {Math.round(steamTimer)}% (Ideal: 75%)
+                        </span>
                       </div>
-                      <div className="w-full h-4 bg-slate-950 rounded-full overflow-hidden border border-slate-800 p-0.5">
+                      <div className="relative w-full h-4 bg-slate-950 rounded-full overflow-hidden border border-slate-800 p-0.5">
+                        <div className="absolute top-0 bottom-0 left-[65%] w-[20%] bg-emerald-500/30 border-x border-emerald-400 z-10 pointer-events-none" />
                         <div
                           className="h-full bg-gradient-to-r from-blue-500 to-indigo-400 rounded-full"
                           style={{ width: `${Math.min(100, steamTimer)}%` }}
@@ -1357,15 +1364,14 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
 
                     <div className="flex gap-3">
                       <button
-                        onMouseDown={() => setIsSteaming(true)}
-                        onMouseUp={() => setIsSteaming(false)}
-                        onTouchStart={() => setIsSteaming(true)}
-                        onTouchEnd={() => setIsSteaming(false)}
+                        onPointerDown={() => setIsSteaming(true)}
+                        onPointerUp={() => setIsSteaming(false)}
+                        onPointerLeave={() => setIsSteaming(false)}
+                        onPointerCancel={() => setIsSteaming(false)}
                         className="flex-1 py-3 bg-indigo-600 active:bg-indigo-500 text-white font-bold text-xs rounded-xl cursor-pointer select-none"
                       >
                         Segurar Bocal de Vapor
                       </button>
-
                       <button
                         onClick={handleSteamingFinish}
                         className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl cursor-pointer"
@@ -1378,9 +1384,7 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
               </div>
             )}
 
-            {/* ========================================================
-                7. MARCENARIA FINA
-               ======================================================== */}
+            {/* 7. MARCENARIA */}
             {order.enterpriseId === 'marcenaria' && (
               <div className="space-y-4">
                 {activeMinigameMode === 1 ? (
@@ -1389,7 +1393,7 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                       Corte na Serra Esquadrejadeira de Precisão
                     </span>
                     <p className="text-xs text-slate-400">
-                      Pressione <strong>"Avançar Serra"</strong> no instante exato do alinhamento da guia milimétrica:
+                      Pressione <strong>"Cortar Prancha!"</strong> (ou <kbd className="px-1.5 py-0.5 bg-slate-800 rounded text-[10px]">Espaço</kbd>) no alinhamento central:
                     </p>
 
                     <div className="relative w-full h-14 bg-slate-950 rounded-xl border border-slate-800 overflow-hidden">
@@ -1409,19 +1413,20 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                     </button>
                   </div>
                 ) : (
-                  /* Modo 2: Encaixe & Macete */
                   <div className="space-y-4">
                     <span className="text-xs font-bold text-amber-500 uppercase tracking-wider block">
-                      Encaixe Macho-Fêmea com Macete de Borracha ({jointSeatedCount}/3 junções)
+                      Encaixe Macho-Fêmea com Macete ({malletScores.length}/3 junções)
                     </span>
                     <p className="text-xs text-slate-400">
-                      Calibre a força do impacto para 75 N·m e assente o encaixe de espiga na junta:
+                      Calibre o impacto para exatamente <strong>{targets.malletForce} N</strong> nas 3 junções:
                     </p>
 
                     <div className="space-y-2">
                       <div className="flex justify-between text-xs text-slate-400">
                         <span>Impacto do Macete:</span>
-                        <span className="font-mono-numbers text-amber-400 font-bold">{malletForce} N (Alvo: 75 N)</span>
+                        <span className="font-mono-numbers text-amber-400 font-bold">
+                          {malletForce} N (Alvo: {targets.malletForce} N)
+                        </span>
                       </div>
                       <input
                         type="range"
@@ -1437,16 +1442,14 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                       onClick={handleMalletTap}
                       className="w-full py-3 bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs rounded-xl cursor-pointer"
                     >
-                      Bater Macete na Junta #{jointSeatedCount + 1}
+                      Bater Macete na Junta #{malletScores.length + 1}
                     </button>
                   </div>
                 )}
               </div>
             )}
 
-            {/* ========================================================
-                8. LOJA DE ELETRÔNICOS
-               ======================================================== */}
+            {/* 8. ELETRÔNICOS */}
             {order.enterpriseId === 'eletronicos' && (
               <div className="space-y-4">
                 {activeMinigameMode === 1 ? (
@@ -1455,14 +1458,14 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                       Montagem de PC & Aplicação de Pasta Térmica
                     </span>
                     <p className="text-xs text-slate-400">
-                      Aplique a quantidade ideal de pasta térmica (80 mg) no centro do processador:
+                      Aplique a dose ideal de pasta térmica (<strong>{targets.thermalPaste} mg</strong>) no centro do processador:
                     </p>
 
                     <div className="space-y-2">
                       <div className="flex justify-between text-xs text-slate-400">
                         <span>Dose da Pasta:</span>
                         <span className="font-mono-numbers text-blue-400 font-bold">
-                          {thermalPasteAmount} mg (Alvo: 80 mg)
+                          {thermalPasteAmount} mg (Alvo: {targets.thermalPaste} mg)
                         </span>
                       </div>
                       <input
@@ -1475,12 +1478,12 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                       />
                     </div>
 
-                    <div className="p-4 bg-slate-950 rounded-xl border border-slate-800 text-center">
+                    <div className="p-4 bg-slate-950 rounded-xl border border-slate-800 flex items-center justify-center h-28">
                       <div
-                        className="mx-auto rounded-full bg-slate-400 transition-all shadow-inner"
+                        className="rounded-full bg-slate-400 transition-all shadow-inner"
                         style={{
-                          width: `${thermalPasteAmount * 0.7}px`,
-                          height: `${thermalPasteAmount * 0.7}px`,
+                          width: `${thermalPasteAmount * 0.65}px`,
+                          height: `${thermalPasteAmount * 0.65}px`,
                         }}
                       />
                     </div>
@@ -1493,42 +1496,54 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                     </button>
                   </div>
                 ) : (
-                  /* Modo 2: Cable Management & Benchmark */
                   <div className="space-y-4">
                     <span className="text-xs font-bold text-blue-400 uppercase tracking-wider block">
-                      Roteamento de Cabos & Teste de Benchmark
+                      Roteamento de Cabos & Sequência de Energização
                     </span>
-                    <p className="text-xs text-slate-400">
-                      Conecte os três barramentos de alimentação para energizar o sistema:
-                    </p>
+                    <div className="p-3 bg-blue-950/40 border border-blue-500/40 rounded-xl text-xs flex items-center justify-between">
+                      <span>
+                        Próximo barramento obrigatório:{' '}
+                        <strong className="text-white">
+                          {CABLE_LABELS[targets.cableSequence[cableStep]]?.label}
+                        </strong>
+                      </span>
+                      <span className="font-mono-numbers text-slate-400">
+                        Erros: <strong className={cableMistakes > 0 ? 'text-red-400' : 'text-emerald-400'}>{cableMistakes}</strong>
+                      </span>
+                    </div>
 
                     <div className="grid grid-cols-3 gap-3">
-                      {['Cabo 24-Pin Placa-Mãe', 'Cabo 8-Pin CPU', 'Cabo PCIe 12V GPU'].map((label, idx) => (
-                        <button
-                          key={idx}
-                          onClick={() => handleConnectCable(idx)}
-                          disabled={connectedCables.includes(idx)}
-                          className={`p-3 rounded-xl border text-center transition-all cursor-pointer ${
-                            connectedCables.includes(idx)
-                              ? 'bg-emerald-950 border-emerald-500 text-emerald-400'
-                              : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-600'
-                          }`}
-                        >
-                          <span className="block text-xs font-bold mb-1">{label}</span>
-                          <span className="text-[10px]">
-                            {connectedCables.includes(idx) ? 'Conectado!' : 'Conectar'}
-                          </span>
-                        </button>
-                      ))}
+                      {CABLE_LABELS.map((cable, idx) => {
+                        const seqPos = targets.cableSequence.indexOf(idx);
+                        const isConnected = seqPos < cableStep;
+                        return (
+                          <button
+                            key={idx}
+                            onClick={() => handleConnectCable(idx)}
+                            disabled={isConnected}
+                            className={`p-3 rounded-xl border text-center transition-all cursor-pointer ${
+                              isConnected
+                                ? 'bg-emerald-950 border-emerald-500 text-emerald-400'
+                                : 'bg-slate-900 border-slate-700 text-slate-200 hover:border-sky-400'
+                            }`}
+                          >
+                            <span className={`inline-block text-[10px] font-mono-numbers px-1.5 py-0.5 rounded border mb-1.5 ${cable.color}`}>
+                              {cable.badge}
+                            </span>
+                            <span className="block text-xs font-bold mb-1">{cable.label}</span>
+                            <span className="text-[10px] text-slate-400">
+                              {isConnected ? 'Conectado!' : 'Conectar'}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
               </div>
             )}
 
-            {/* ========================================================
-                9. LOJA DE BRINQUEDOS
-               ======================================================== */}
+            {/* 9. BRINQUEDOS */}
             {order.enterpriseId === 'brinquedos' && (
               <div className="space-y-4">
                 {activeMinigameMode === 1 ? (
@@ -1537,13 +1552,13 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                       Montagem & Engrenagens de Brinquedo Educativo
                     </span>
                     <p className="text-xs text-slate-400">
-                      Gire as duas engrenagens até que ambas alcancem o ângulo de encaixe de 60°:
+                      Alinhe a Engrenagem A em <strong>{targets.gear1}°</strong> e a Engrenagem B em <strong>{targets.gear2}°</strong>:
                     </p>
 
                     <div className="space-y-3">
                       <div>
                         <div className="flex justify-between text-xs text-slate-400 mb-1">
-                          <span>Engrenagem A (Dentes Retos): {gear1Angle}°</span>
+                          <span>Engrenagem A: {gear1Angle}° (Alvo: {targets.gear1}°)</span>
                         </div>
                         <input
                           type="range"
@@ -1554,10 +1569,9 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                           className="w-full accent-purple-400 cursor-pointer"
                         />
                       </div>
-
                       <div>
                         <div className="flex justify-between text-xs text-slate-400 mb-1">
-                          <span>Engrenagem B (Motriz): {gear2Angle}°</span>
+                          <span>Engrenagem B: {gear2Angle}° (Alvo: {targets.gear2}°)</span>
                         </div>
                         <input
                           type="range"
@@ -1578,13 +1592,12 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                     </button>
                   </div>
                 ) : (
-                  /* Modo 2: Embalagem de Presente & Laço */
                   <div className="space-y-4">
                     <span className="text-xs font-bold text-purple-400 uppercase tracking-wider block">
                       Embalagem Criativa para Presente & Laço Duplo
                     </span>
                     <p className="text-xs text-slate-400">
-                      Pressione <strong>"Puxar Laço de Fita"</strong> quando o medidor estiver na faixa verde central:
+                      Pressione <strong>"Puxar Laço!"</strong> (ou <kbd className="px-1.5 py-0.5 bg-slate-800 rounded text-[10px]">Espaço</kbd>) na faixa central:
                     </p>
 
                     <div className="relative w-full h-14 bg-slate-950 rounded-xl border border-slate-800 overflow-hidden">
@@ -1607,83 +1620,82 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
               </div>
             )}
 
-            {/* ========================================================
-                10. AGÊNCIA DE PUBLICIDADE
-               ======================================================== */}
+            {/* 10. PUBLICIDADE */}
             {order.enterpriseId === 'publicidade' && (
               <div className="space-y-4">
                 {activeMinigameMode === 1 ? (
                   <div className="space-y-4">
                     <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider block">
-                      Criação de Copywriting & Gancho Viral
+                      Criação de Copywriting & Briefing do Cliente
                     </span>
-                    <p className="text-xs text-slate-400">
-                      Escolha a combinação de Título, Prova de Valor e Chamada de Ação (CTA) para maximizar o CTR:
-                    </p>
+                    <div className="p-3 bg-emerald-950/40 border border-emerald-500/40 rounded-xl text-xs">
+                      <span className="font-bold text-emerald-300 block">Estratégia Pedida: {copyBrief.name}</span>
+                      <span className="text-slate-300">{copyBrief.hint}</span>
+                    </div>
 
                     <div className="space-y-3 text-xs">
                       <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 space-y-1.5">
                         <span className="font-semibold text-slate-400">1. Gancho de Abertura (Headline)</span>
-                        {['Descubra o Segredo do Sucesso...', 'O Método Comprovado para Escalar...', 'Cansado de Perder Tempo?'].map(
-                          (text, idx) => (
-                            <button
-                              key={idx}
-                              onClick={() => {
-                                sound.playClick();
-                                setSelectedHeadline(idx);
-                              }}
-                              className={`w-full p-2 rounded-lg text-left transition-all cursor-pointer ${
-                                selectedHeadline === idx
-                                  ? 'bg-emerald-600 text-white font-bold'
-                                  : 'bg-slate-900 text-slate-300'
-                              }`}
-                            >
-                              {text}
-                            </button>
-                          )
-                        )}
-                      </div>
-
-                      <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 space-y-1.5">
-                        <span className="font-semibold text-slate-400">2. Prova de Valor & Benefício</span>
-                        {['+300 empresas satisfeitas', 'Garantia de 30 dias incondicional', 'Entrega expressa em 24 horas'].map(
-                          (text, idx) => (
-                            <button
-                              key={idx}
-                              onClick={() => {
-                                sound.playClick();
-                                setSelectedBenefit(idx);
-                              }}
-                              className={`w-full p-2 rounded-lg text-left transition-all cursor-pointer ${
-                                selectedBenefit === idx
-                                  ? 'bg-emerald-600 text-white font-bold'
-                                  : 'bg-slate-900 text-slate-300'
-                              }`}
-                            >
-                              {text}
-                            </button>
-                          )
-                        )}
-                      </div>
-
-                      <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 space-y-1.5">
-                        <span className="font-semibold text-slate-400">3. Botão de Chamada (CTA)</span>
-                        {['Quero Começar Agora!', 'Saiba Mais Detalhes', 'Fale com Especialista'].map((text, idx) => (
+                        {[
+                          'Descubra o Segredo que Está Viralizando...',
+                          'O Método Comprovado por Especialistas...',
+                          'Cansado de Perder Tempo e Dinheiro?',
+                        ].map((text, idx) => (
                           <button
                             key={idx}
                             onClick={() => {
                               sound.playClick();
-                              setSelectedCta(idx);
+                              setSelectedHeadline(idx);
                             }}
                             className={`w-full p-2 rounded-lg text-left transition-all cursor-pointer ${
-                              selectedCta === idx
-                                ? 'bg-emerald-600 text-white font-bold'
-                                : 'bg-slate-900 text-slate-300'
+                              selectedHeadline === idx ? 'bg-emerald-600 text-white font-bold' : 'bg-slate-900 text-slate-300'
                             }`}
                           >
                             {text}
                           </button>
                         ))}
+                      </div>
+
+                      <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 space-y-1.5">
+                        <span className="font-semibold text-slate-400">2. Prova de Valor & Benefício</span>
+                        {[
+                          '+300 empresas locais já aprovaram',
+                          'Garantia incondicional de 30 dias sem risco',
+                          'Oferta relâmpago com entrega em 24 horas',
+                        ].map((text, idx) => (
+                          <button
+                            key={idx}
+                            onClick={() => {
+                              sound.playClick();
+                              setSelectedBenefit(idx);
+                            }}
+                            className={`w-full p-2 rounded-lg text-left transition-all cursor-pointer ${
+                              selectedBenefit === idx ? 'bg-emerald-600 text-white font-bold' : 'bg-slate-900 text-slate-300'
+                            }`}
+                          >
+                            {text}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 space-y-1.5">
+                        <span className="font-semibold text-slate-400">3. Botão de Chamada (CTA)</span>
+                        {['Quero Aproveitar Agora!', 'Testar Sem Compromisso', 'Agendar Consultoria'].map(
+                          (text, idx) => (
+                            <button
+                              key={idx}
+                              onClick={() => {
+                                sound.playClick();
+                                setSelectedCta(idx);
+                              }}
+                              className={`w-full p-2 rounded-lg text-left transition-all cursor-pointer ${
+                                selectedCta === idx ? 'bg-emerald-600 text-white font-bold' : 'bg-slate-900 text-slate-300'
+                              }`}
+                            >
+                              {text}
+                            </button>
+                          )
+                        )}
                       </div>
                     </div>
 
@@ -1700,19 +1712,18 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                     </button>
                   </div>
                 ) : (
-                  /* Modo 2: Grid & Contraste do Botão CTA */
                   <div className="space-y-4">
                     <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider block">
                       Design de Grid & Contraste do Botão de Conversão
                     </span>
                     <p className="text-xs text-slate-400">
-                      Ajuste a densidade do grid e o contraste de cores do botão de ação para máxima legibilidade:
+                      Calibre o Grid em <strong>{targets.adGrid}%</strong> e o Contraste do CTA em <strong>{targets.adContrast}%</strong>:
                     </p>
 
                     <div className="space-y-3">
                       <div>
                         <div className="flex justify-between text-xs text-slate-400 mb-1">
-                          <span>Espaçamento do Grid: {adGridSize}%</span>
+                          <span>Espaçamento do Grid: {adGridSize}% (Alvo: {targets.adGrid}%)</span>
                         </div>
                         <input
                           type="range"
@@ -1723,10 +1734,9 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
                           className="w-full accent-emerald-400 cursor-pointer"
                         />
                       </div>
-
                       <div>
                         <div className="flex justify-between text-xs text-slate-400 mb-1">
-                          <span>Contraste do Botão CTA: {adCtaContrast}%</span>
+                          <span>Contraste do Botão CTA: {adCtaContrast}% (Alvo: {targets.adContrast}%)</span>
                         </div>
                         <input
                           type="range"
@@ -1750,15 +1760,21 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
               </div>
             )}
 
-            <button
-              onClick={() => {
-                sound.playClick();
-                onCancel();
-              }}
-              className="w-full py-2 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-xs font-semibold rounded-lg cursor-pointer"
-            >
-              Cancelar Pedido e Voltar
-            </button>
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <span className="hidden sm:flex items-center gap-1.5 text-[11px] text-slate-500">
+                <Keyboard className="w-3.5 h-3.5" />
+                <span>Dica: use Espaço nos minigames de precisão</span>
+              </span>
+              <button
+                onClick={() => {
+                  sound.playClick();
+                  onCancel();
+                }}
+                className="flex-1 sm:flex-none px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-xs font-semibold rounded-lg cursor-pointer"
+              >
+                Cancelar Pedido
+              </button>
+            </div>
           </div>
         )}
 
@@ -1791,7 +1807,6 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
               <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">{result.feedbackMessage}</p>
             </div>
 
-            {/* Extrato Financeiro Detalhado */}
             <div className="p-4 bg-slate-950 rounded-xl border border-slate-800 space-y-2.5 text-xs">
               <div className="flex justify-between text-slate-400">
                 <span>Valor Base do Pedido:</span>
@@ -1800,8 +1815,17 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
 
               {result.tipAmount > 0 && (
                 <div className="flex justify-between text-emerald-400 font-semibold">
-                  <span>Gorjeta por Excelência:</span>
+                  <span>Gorjeta por Qualidade:</span>
                   <span className="font-mono-numbers">+R$ {result.tipAmount.toFixed(2)}</span>
+                </div>
+              )}
+
+              {result.grossRevenue > order.budget + result.tipAmount && (
+                <div className="flex justify-between text-sky-400 font-semibold">
+                  <span>Bônus de Eficiência/ERP:</span>
+                  <span className="font-mono-numbers">
+                    +R$ {(result.grossRevenue - order.budget - result.tipAmount).toFixed(2)}
+                  </span>
                 </div>
               )}
 
@@ -1843,7 +1867,11 @@ export const MinigameModal: React.FC<MinigameModalProps> = ({
               onClick={() => onFinish(result)}
               className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-emerald-950/40 transition-colors cursor-pointer flex items-center justify-center gap-2"
             >
-              <span>Entregar Pedido ao Cliente e Encerrar o Dia</span>
+              <span>
+                {hasMoreOrdersToday
+                  ? 'Entregar Pedido e Continuar o Dia'
+                  : 'Entregar Pedido ao Cliente e Encerrar o Dia'}
+              </span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>

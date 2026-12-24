@@ -163,6 +163,22 @@ export interface TemporaryJob {
   narrativeOutcome: string;
 }
 
+export interface DailyEvent {
+  id: string;
+  title: string;
+  description: string;
+  tone: 'positive' | 'neutral' | 'warning';
+  effectSummary: string;
+  orderBudgetMultiplier?: number;
+  suppliesCostMultiplier?: number;
+  renovationCostMultiplier?: number;
+  jobPayMultiplier?: number;
+  reputationGainMultiplier?: number;
+  extraUtilityCost?: number;
+  minStage?: PropertyStageId;
+  maxStage?: PropertyStageId;
+}
+
 export interface DayHistoryEntry {
   day: number;
   actionType: 'reforma' | 'trabalho' | 'empresa' | 'reforma_especial' | 'pedido_minigame' | 'descanso';
@@ -172,6 +188,7 @@ export interface DayHistoryEntry {
   loanDeduction?: number;
   utilityDeduction?: number;
   wagesDeduction?: number;
+  missedLoanCount?: number;
   resultingBalance: number;
   reputationChange?: number;
   stageReached?: PropertyStageInfo;
@@ -228,6 +245,8 @@ export interface GameSaveData {
   businessLevel: 1 | 2 | 3 | 4 | 5;
   purchasedUpgrades: string[];
   activeOrders: CustomerOrder[];
+  activeEventId?: string | null;
+  ordersCompletedToday?: number;
   history: DayHistoryEntry[];
   lastSavedAt: string;
   stats: {

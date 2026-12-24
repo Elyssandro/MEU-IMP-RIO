@@ -15,6 +15,7 @@ import {
   BusinessUpgrade,
   CustomerOrder,
   EnterpriseId,
+  DailyEvent,
 } from '../types/game';
 
 export const INITIAL_MONEY = 500;
@@ -1106,6 +1107,20 @@ export const CUSTOMER_ORDER_TEMPLATES: Record<string, Omit<CustomerOrder, 'id'>[
       repLossOnFailure: 6,
       enterpriseId: 'assistencia',
     },
+    {
+      customerName: 'Dona Lúcia Ferreira',
+      customerType: 'Família',
+      title: 'Troca de Bateria & Película em Smartphone',
+      description: 'Aparelho descarregando rápido. Serviço ágil e econômico com bateria homologada.',
+      budget: 195,
+      suppliesCost: 40,
+      tolerance: 'Tolerante',
+      minScoreForSuccess: 45,
+      tipMax: 25,
+      repGainOnSuccess: 3,
+      repLossOnFailure: 2,
+      enterpriseId: 'assistencia',
+    },
   ],
 
   padaria: [
@@ -1135,6 +1150,34 @@ export const CUSTOMER_ORDER_TEMPLATES: Record<string, Omit<CustomerOrder, 'id'>[
       tipMax: 45,
       repGainOnSuccess: 5,
       repLossOnFailure: 3,
+      enterpriseId: 'padaria',
+    },
+    {
+      customerName: 'República Universitária',
+      customerType: 'Estudante',
+      title: 'Combo de 60 Salgados Assados & Café da Tarde',
+      description: 'Encomenda descontraída para reunião de estudos. Valoriza sabor e entrega quentinha.',
+      budget: 210,
+      suppliesCost: 45,
+      tolerance: 'Tolerante',
+      minScoreForSuccess: 45,
+      tipMax: 30,
+      repGainOnSuccess: 3,
+      repLossOnFailure: 2,
+      enterpriseId: 'padaria',
+    },
+    {
+      customerName: 'Escritório Atlas Invest',
+      customerType: 'Corporativo',
+      title: 'Coffee Break Executivo para 80 Convidados',
+      description: 'Mesa completa com mini tortas, pães artesanais e confeitaria fina para conferência.',
+      budget: 590,
+      suppliesCost: 135,
+      tolerance: 'Exigente',
+      minScoreForSuccess: 80,
+      tipMax: 105,
+      repGainOnSuccess: 8,
+      repLossOnFailure: 6,
       enterpriseId: 'padaria',
     },
   ],
@@ -1168,6 +1211,34 @@ export const CUSTOMER_ORDER_TEMPLATES: Record<string, Omit<CustomerOrder, 'id'>[
       repLossOnFailure: 5,
       enterpriseId: 'roupas',
     },
+    {
+      customerName: 'Gabriel Skate Club',
+      customerType: 'Estudante',
+      title: 'Kit Streetwear Casual & Acessórios Urbanos',
+      description: 'Look despojado para final de semana com jaqueta, bermuda e boné combinando.',
+      budget: 240,
+      suppliesCost: 65,
+      tolerance: 'Tolerante',
+      minScoreForSuccess: 45,
+      tipMax: 30,
+      repGainOnSuccess: 3,
+      repLossOnFailure: 2,
+      enterpriseId: 'roupas',
+    },
+    {
+      customerName: 'Hotel Mirante Central',
+      customerType: 'Corporativo',
+      title: 'Uniformes Sociais de Recepção (12 Conjuntos)',
+      description: 'Blazers e calças de alfaiataria impecavelmente vaporizados para a equipe do hotel.',
+      budget: 640,
+      suppliesCost: 170,
+      tolerance: 'Exigente',
+      minScoreForSuccess: 80,
+      tipMax: 110,
+      repGainOnSuccess: 8,
+      repLossOnFailure: 6,
+      enterpriseId: 'roupas',
+    },
   ],
 
   oficina: [
@@ -1197,6 +1268,34 @@ export const CUSTOMER_ORDER_TEMPLATES: Record<string, Omit<CustomerOrder, 'id'>[
       tipMax: 35,
       repGainOnSuccess: 4,
       repLossOnFailure: 3,
+      enterpriseId: 'oficina',
+    },
+    {
+      customerName: 'Seu Antônio Vieira',
+      customerType: 'Família',
+      title: 'Alinhamento de Rodas & Revisão Básica de Viagem',
+      description: 'Checagem de freios e torqueamento das rodas antes da viagem de fim de semana.',
+      budget: 230,
+      suppliesCost: 50,
+      tolerance: 'Tolerante',
+      minScoreForSuccess: 45,
+      tipMax: 30,
+      repGainOnSuccess: 3,
+      repLossOnFailure: 2,
+      enterpriseId: 'oficina',
+    },
+    {
+      customerName: 'Transportadora Rápido Sul',
+      customerType: 'Corporativo',
+      title: 'Manutenção Completa de Frota (3 Utilitários)',
+      description: 'Torqueamento de cabeçote, fluido hidráulico e checklist rigoroso para frota comercial.',
+      budget: 680,
+      suppliesCost: 185,
+      tolerance: 'Exigente',
+      minScoreForSuccess: 80,
+      tipMax: 115,
+      repGainOnSuccess: 9,
+      repLossOnFailure: 6,
       enterpriseId: 'oficina',
     },
   ],
@@ -1230,6 +1329,34 @@ export const CUSTOMER_ORDER_TEMPLATES: Record<string, Omit<CustomerOrder, 'id'>[
       repLossOnFailure: 3,
       enterpriseId: 'estudio',
     },
+    {
+      customerName: 'Família Costa',
+      customerType: 'Família',
+      title: 'Mini Ensaio de Família & Retratos Impressos',
+      description: 'Sessão descontraída em estúdio com foco natural e iluminação aconchegante.',
+      budget: 220,
+      suppliesCost: 30,
+      tolerance: 'Tolerante',
+      minScoreForSuccess: 45,
+      tipMax: 35,
+      repGainOnSuccess: 3,
+      repLossOnFailure: 2,
+      enterpriseId: 'estudio',
+    },
+    {
+      customerName: 'Joalheria Lumière',
+      customerType: 'Corporativo',
+      title: 'Editorial Macro de Alta Joalheria & Campanha',
+      description: 'Fotografia de precisão extrema com controle de flashes e nitidez absoluta.',
+      budget: 610,
+      suppliesCost: 85,
+      tolerance: 'Exigente',
+      minScoreForSuccess: 80,
+      tipMax: 105,
+      repGainOnSuccess: 8,
+      repLossOnFailure: 6,
+      enterpriseId: 'estudio',
+    },
   ],
 
   eletronicos: [
@@ -1245,6 +1372,48 @@ export const CUSTOMER_ORDER_TEMPLATES: Record<string, Omit<CustomerOrder, 'id'>[
       tipMax: 45,
       repGainOnSuccess: 5,
       repLossOnFailure: 3,
+      enterpriseId: 'eletronicos',
+    },
+    {
+      customerName: 'Thiago Streamer',
+      customerType: 'Empresário',
+      title: 'Montagem de Workstation RGB & Refrigeração Líquida',
+      description: 'Aplicação perfeita de pasta térmica e cable management limpo para transmissões 4K.',
+      budget: 520,
+      suppliesCost: 145,
+      tolerance: 'Exigente',
+      minScoreForSuccess: 75,
+      tipMax: 85,
+      repGainOnSuccess: 7,
+      repLossOnFailure: 5,
+      enterpriseId: 'eletronicos',
+    },
+    {
+      customerName: 'Beatriz Alves',
+      customerType: 'Estudante',
+      title: 'Upgrade de SSD & Kit Carregador Turbo USB-C',
+      description: 'Melhoria rápida no setup de estudos com instalação limpa e teste de estabilidade.',
+      budget: 225,
+      suppliesCost: 60,
+      tolerance: 'Tolerante',
+      minScoreForSuccess: 45,
+      tipMax: 30,
+      repGainOnSuccess: 3,
+      repLossOnFailure: 2,
+      enterpriseId: 'eletronicos',
+    },
+    {
+      customerName: 'Arena E-Sports Metro',
+      customerType: 'Corporativo',
+      title: 'Lote de 6 PCs Competitivos Calibrados',
+      description: 'Montagem corporativa de alto desempenho com benchmark rigoroso e cabeamento impecável.',
+      budget: 690,
+      suppliesCost: 190,
+      tolerance: 'Exigente',
+      minScoreForSuccess: 80,
+      tipMax: 120,
+      repGainOnSuccess: 9,
+      repLossOnFailure: 6,
       enterpriseId: 'eletronicos',
     },
   ],
@@ -1264,6 +1433,48 @@ export const CUSTOMER_ORDER_TEMPLATES: Record<string, Omit<CustomerOrder, 'id'>[
       repLossOnFailure: 3,
       enterpriseId: 'brinquedos',
     },
+    {
+      customerName: 'Cláudia Nascimento',
+      customerType: 'Família',
+      title: 'Kit Presente de Aniversário com Embalagem Especial',
+      description: 'Jogos de tabuleiro modernos e montagem de brinquedo mecânico embalados com laço de luxo.',
+      budget: 245,
+      suppliesCost: 60,
+      tolerance: 'Tolerante',
+      minScoreForSuccess: 45,
+      tipMax: 35,
+      repGainOnSuccess: 4,
+      repLossOnFailure: 2,
+      enterpriseId: 'brinquedos',
+    },
+    {
+      customerName: 'Clube Geek da Avenida',
+      customerType: 'Comerciante',
+      title: 'Edição Colecionável de Boardgames & Miniaturas',
+      description: 'Jogos importados com inspeção de peças mecânicas e embalagem sem nenhum amassado.',
+      budget: 450,
+      suppliesCost: 115,
+      tolerance: 'Exigente',
+      minScoreForSuccess: 75,
+      tipMax: 75,
+      repGainOnSuccess: 6,
+      repLossOnFailure: 4,
+      enterpriseId: 'brinquedos',
+    },
+    {
+      customerName: 'Buffet Alegria Kids',
+      customerType: 'Corporativo',
+      title: 'Lote de 40 Kits Lúdicos para Festa Corporativa',
+      description: 'Brinquedos educativos testados e embalados em série com acabamento padronizado.',
+      budget: 590,
+      suppliesCost: 155,
+      tolerance: 'Exigente',
+      minScoreForSuccess: 80,
+      tipMax: 100,
+      repGainOnSuccess: 8,
+      repLossOnFailure: 5,
+      enterpriseId: 'brinquedos',
+    },
   ],
 
   marcenaria: [
@@ -1279,6 +1490,48 @@ export const CUSTOMER_ORDER_TEMPLATES: Record<string, Omit<CustomerOrder, 'id'>[
       tipMax: 80,
       repGainOnSuccess: 7,
       repLossOnFailure: 5,
+      enterpriseId: 'marcenaria',
+    },
+    {
+      customerName: 'Casal Mendonça',
+      customerType: 'Família',
+      title: 'Painel Ripado & Rack Sob Medida para Sala',
+      description: 'Projeto residencial em MDF amadeirado com cortes limpos e encaixe sem folgas.',
+      budget: 390,
+      suppliesCost: 105,
+      tolerance: 'Padrão',
+      minScoreForSuccess: 60,
+      tipMax: 50,
+      repGainOnSuccess: 5,
+      repLossOnFailure: 3,
+      enterpriseId: 'marcenaria',
+    },
+    {
+      customerName: 'Livraria Café & Letras',
+      customerType: 'Comerciante',
+      title: 'Conjunto de Nichos & Estante Modular',
+      description: 'Módulos práticos em compensado naval para expor lançamentos na vitrine.',
+      budget: 270,
+      suppliesCost: 70,
+      tolerance: 'Tolerante',
+      minScoreForSuccess: 45,
+      tipMax: 35,
+      repGainOnSuccess: 3,
+      repLossOnFailure: 2,
+      enterpriseId: 'marcenaria',
+    },
+    {
+      customerName: 'Construtora Horizonte',
+      customerType: 'Corporativo',
+      title: 'Cozinha Planejada de Apartamento Decorado',
+      description: 'Acabamento premium com encaixes macho-fêmea perfeitos e cortes milimétricos.',
+      budget: 710,
+      suppliesCost: 195,
+      tolerance: 'Exigente',
+      minScoreForSuccess: 80,
+      tipMax: 125,
+      repGainOnSuccess: 9,
+      repLossOnFailure: 6,
       enterpriseId: 'marcenaria',
     },
   ],
@@ -1298,28 +1551,187 @@ export const CUSTOMER_ORDER_TEMPLATES: Record<string, Omit<CustomerOrder, 'id'>[
       repLossOnFailure: 4,
       enterpriseId: 'publicidade',
     },
+    {
+      customerName: 'Hamburgueria Brasa Viva',
+      customerType: 'Comerciante',
+      title: 'Lançamento de Cardápio & Anúncios no Instagram',
+      description: 'Criação de gancho chamativo e criativos de alto contraste para atrair pedidos no delivery.',
+      budget: 330,
+      suppliesCost: 40,
+      tolerance: 'Padrão',
+      minScoreForSuccess: 60,
+      tipMax: 45,
+      repGainOnSuccess: 5,
+      repLossOnFailure: 3,
+      enterpriseId: 'publicidade',
+    },
+    {
+      customerName: 'Personal Trainer Diego',
+      customerType: 'Estudante',
+      title: 'Pacote de Posts & Bio Estratégica para Redes',
+      description: 'Identidade rápida e direta para divulgar consultoria esportiva no bairro.',
+      budget: 215,
+      suppliesCost: 25,
+      tolerance: 'Tolerante',
+      minScoreForSuccess: 45,
+      tipMax: 30,
+      repGainOnSuccess: 3,
+      repLossOnFailure: 2,
+      enterpriseId: 'publicidade',
+    },
+    {
+      customerName: 'Grupo Solar Imóveis',
+      customerType: 'Corporativo',
+      title: 'Funil Completo de Lançamento Imobiliário',
+      description: 'Copy de alta conversão e grid impecável para captar leads qualificados na região.',
+      budget: 640,
+      suppliesCost: 80,
+      tolerance: 'Exigente',
+      minScoreForSuccess: 80,
+      tipMax: 115,
+      repGainOnSuccess: 9,
+      repLossOnFailure: 6,
+      enterpriseId: 'publicidade',
+    },
   ],
 };
 
-export function generateDailyOrders(enterpriseId: EnterpriseId, level: number, reputation: number): CustomerOrder[] {
+export const DAILY_EVENTS: DailyEvent[] = [
+  {
+    id: 'evt_feira_bairro',
+    title: 'Feira Comercial na Avenida',
+    description: 'A rua está lotada de visitantes e comerciantes fechando novos contratos!',
+    tone: 'positive',
+    effectSummary: '+25% no valor dos pedidos de clientes hoje',
+    orderBudgetMultiplier: 1.25,
+    minStage: 5,
+  },
+  {
+    id: 'evt_promocao_atacadao',
+    title: 'Queima de Estoque no Atacadão',
+    description: 'Fornecedores locais baixaram os preços de matérias-primas por 24 horas.',
+    tone: 'positive',
+    effectSummary: '-25% no custo de insumos dos pedidos hoje',
+    suppliesCostMultiplier: 0.75,
+    minStage: 5,
+  },
+  {
+    id: 'evt_mutirao_construcao',
+    title: 'Feirão de Materiais de Construção',
+    description: 'O depósito da esquina lançou descontos especiais para reformas comerciais.',
+    tone: 'positive',
+    effectSummary: '-15% no custo de todas as reformas hoje',
+    renovationCostMultiplier: 0.85,
+    maxStage: 4,
+  },
+  {
+    id: 'evt_feriado_bicos',
+    title: 'Movimento Extra no Centro',
+    description: 'Comércios vizinhos precisam de reforço urgente e estão pagando diárias maiores.',
+    tone: 'positive',
+    effectSummary: '+25% de pagamento nos trabalhos temporários hoje',
+    jobPayMultiplier: 1.25,
+  },
+  {
+    id: 'evt_guia_local',
+    title: 'Visita do Guia Comercial Local',
+    description: 'Um influenciador do bairro está avaliando negócios da rua hoje.',
+    tone: 'positive',
+    effectSummary: '+50% de ganho de reputação em serviços bem-sucedidos',
+    reputationGainMultiplier: 1.5,
+    minStage: 5,
+  },
+  {
+    id: 'evt_chuva_forte',
+    title: 'Frente Fria & Chuva Intensa',
+    description: 'O movimento na rua caiu, mas entregadores e serviços internos são muito valorizados.',
+    tone: 'warning',
+    effectSummary: '-12% no valor dos pedidos · +20% em trabalhos temporários',
+    orderBudgetMultiplier: 0.88,
+    jobPayMultiplier: 1.2,
+  },
+  {
+    id: 'evt_bandeira_vermelha',
+    title: 'Tarifa de Energia em Bandeira Vermelha',
+    description: 'O pico de consumo na cidade elevou temporariamente a taxa diária de eletricidade.',
+    tone: 'warning',
+    effectSummary: '+R$ 12,00 no custo de energia ao fechar o dia',
+    extraUtilityCost: 12,
+    minStage: 3,
+  },
+  {
+    id: 'evt_parceria_vizinhos',
+    title: 'Indicação dos Comerciantes Vizinhos',
+    description: 'Lojistas da quadra indicaram o seu espaço para novos clientes exigentes.',
+    tone: 'positive',
+    effectSummary: '+15% no valor dos pedidos e +25% ganho de reputação',
+    orderBudgetMultiplier: 1.15,
+    reputationGainMultiplier: 1.25,
+    minStage: 4,
+  },
+];
+
+export function generateDailyOrders(
+  enterpriseId: EnterpriseId,
+  level: number,
+  reputation: number,
+  purchasedUpgrades: string[] = [],
+  activeEvent?: DailyEvent | null
+): CustomerOrder[] {
   const templates = CUSTOMER_ORDER_TEMPLATES[enterpriseId] || CUSTOMER_ORDER_TEMPLATES['grafica'];
-  const maxOrders = Math.min(4, Math.max(2, level + 1));
+  const hasCorporateTraffic = purchasedUpgrades.includes('upg_mkt_trafego_pago');
+  const hasWholesale = purchasedUpgrades.includes('upg_prod_estoque_atacado');
+  const hasAnnex = purchasedUpgrades.includes('upg_exp_deposito_anexo');
+
+  // Filtrar pool: pedidos corporativos VIP mais comuns com tráfego pago ou nível >= 2
+  const eligiblePool =
+    hasCorporateTraffic || level >= 2
+      ? [...templates]
+      : templates.filter((t) => t.customerType !== 'Corporativo' || templates.length <= 2);
+
+  const pool = eligiblePool.length > 0 ? eligiblePool : [...templates];
+
+  // Embaralhar pool (Fisher-Yates) para evitar repetição idêntica todo dia
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+
+  const baseMax = BUSINESS_LEVELS[level]?.maxDailyOrders ?? Math.min(4, Math.max(2, level + 1));
+  const maxOrders = Math.min(pool.length, Math.min(6, baseMax + (hasAnnex ? 1 : 0)));
+
+  // Soma real do customerDemandBonus das melhorias compradas
+  const totalDemandBonus = purchasedUpgrades.reduce((acc, upgId) => {
+    const found = BUSINESS_UPGRADES.find((u) => u.id === upgId);
+    return acc + (found?.customerDemandBonus ?? 0);
+  }, 0);
+  const demandMultiplier = 1 + totalDemandBonus / 250;
+  const eventBudgetMult = activeEvent?.orderBudgetMultiplier ?? 1;
+  const eventSuppliesMult = activeEvent?.suppliesCostMultiplier ?? 1;
+  const wholesaleMult = hasWholesale ? 0.75 : 1;
+
   const results: CustomerOrder[] = [];
+  const nonce = Date.now();
 
   for (let i = 0; i < maxOrders; i++) {
-    const tmpl = templates[i % templates.length];
-    // Ajuste dinâmico de orçamento pelo nível e reputação
-    const levelMultiplier = 1 + (level - 1) * 0.22;
+    const tmpl = pool[i % pool.length];
+    const levelMultiplier = 1 + (level - 1) * 0.2;
     const repMultiplier = 0.85 + (reputation / 100) * 0.3;
-    const finalBudget = Math.round(tmpl.budget * levelMultiplier * repMultiplier);
-    const finalSupplies = Math.round(tmpl.suppliesCost * levelMultiplier * 0.9);
+    const finalBudget = Math.max(
+      50,
+      Math.round(tmpl.budget * levelMultiplier * repMultiplier * demandMultiplier * eventBudgetMult)
+    );
+    const finalSupplies = Math.max(
+      10,
+      Math.round(tmpl.suppliesCost * levelMultiplier * 0.9 * wholesaleMult * eventSuppliesMult)
+    );
 
     results.push({
       ...tmpl,
-      id: `ord_${Date.now()}_${i}`,
+      id: `ord_${nonce}_${i}_${Math.floor(Math.random() * 1000)}`,
       budget: finalBudget,
       suppliesCost: finalSupplies,
-      tipMax: Math.round(tmpl.tipMax * levelMultiplier),
+      tipMax: Math.round(tmpl.tipMax * levelMultiplier * demandMultiplier),
     });
   }
 

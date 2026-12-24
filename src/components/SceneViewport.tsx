@@ -15,6 +15,8 @@ import {
   resolveEffectiveQuality,
   resolveRenderMode,
 } from '../game/graphics/compatibility';
+import { CityRenderer } from '../game/renderer';
+import { CityRenderer3D } from '../game/renderer3d';
 import { useSettingsStore } from '../store/settingsStore';
 
 export interface SceneViewportHandle {
@@ -82,7 +84,7 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
     };
   }, [viewportRef]);
 
-  // Inicializar e gerenciar ciclo de vida do motor 3D (lazy) ou 2D fallback em canvas dedicado
+  // Inicializar e gerenciar ciclo de vida do motor 3D ou 2D fallback em canvas dedicado
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -187,40 +189,35 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
       };
     };
 
-    const start2DFallback = async (reason?: string) => {
+    const start2DFallback = (reason?: string) => {
       if (cancelled) return;
-      const { CityRenderer } = await import('../game/renderer');
-      if (cancelled) return;
+      try {
+        const canvas2d = mountFreshCanvas();
+        const renderer2d = new CityRenderer(canvas2d);
+        const effectiveQuality = resolveEffectiveQuality(quality, capabilities);
+        renderer2d.onPropertyClick = () => onPropertyClickRef.current();
+        renderer2d.setQuality(effectiveQuality, false);
+        renderer2d.syncGameState(syncStateRef.current);
+        renderer2d.resize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+        renderer2d.start();
 
-      const canvas2d = mountFreshCanvas();
-      const renderer2d = new CityRenderer(canvas2d);
-      const effectiveQuality = resolveEffectiveQuality(quality, capabilities);
-      renderer2d.onPropertyClick = () => onPropertyClickRef.current();
-      renderer2d.setQuality(effectiveQuality, false);
-      renderer2d.syncGameState(syncStateRef.current);
-      renderer2d.resize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
-      renderer2d.start();
+        activeRenderer = renderer2d;
+        rendererRef.current = renderer2d;
+        cleanupPointers = attachPointerInteractions(canvas2d, renderer2d);
 
-      activeRenderer = renderer2d;
-      rendererRef.current = renderer2d;
-      cleanupPointers = attachPointerInteractions(canvas2d, renderer2d);
-
-      setRuntimeState(
-        reason ? 'fallback_2d' : 'ready',
-        '2d',
-        reason ?? null
-      );
+        setRuntimeState(reason ? 'fallback_2d' : 'ready', '2d', reason ?? null);
+      } catch (err) {
+        console.warn('Falha ao inicializar fallback 2D:', err);
+        setRuntimeState('error', '2d', 'Não foi possível iniciar o renderizador gráfico.');
+      }
     };
 
-    const boot = async () => {
+    const boot = () => {
       setRuntimeState('loading', targetMode, null);
       const effectiveQuality = resolveEffectiveQuality(quality, capabilities);
 
       try {
         if (targetMode === '3d') {
-          const { CityRenderer3D } = await import('../game/renderer3d');
-          if (cancelled) return;
-
           const canvas3d = mountFreshCanvas();
           const renderer3d = new CityRenderer3D(canvas3d, {
             quality: effectiveQuality,
@@ -265,7 +262,7 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
 
           setRuntimeState('ready', '3d', null);
         } else {
-          await start2DFallback(
+          start2DFallback(
             forcedFallback2D
               ? 'Modo 2D de compatibilidade ativado automaticamente após indisponibilidade do WebGL.'
               : undefined
@@ -274,7 +271,7 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
       } catch (err) {
         console.warn('Falha ao iniciar motor 3D, ativando fallback 2D seguro:', err);
         if (!cancelled) {
-          await start2DFallback(
+          start2DFallback(
             'WebGL indisponível neste dispositivo. Modo 2D ativado automaticamente.'
           );
         }
