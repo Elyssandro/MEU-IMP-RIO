@@ -244,6 +244,7 @@ export interface GameSaveData {
   claimedObjectiveIds: string[];
   businessLevel: 1 | 2 | 3 | 4 | 5;
   purchasedUpgrades: string[];
+  unlockedSkills: string[];
   activeOrders: CustomerOrder[];
   activeEventId?: string | null;
   ordersCompletedToday?: number;
@@ -269,4 +270,15 @@ export interface CameraState {
   x: number;
   y: number;
   zoom: number;
+}
+
+export interface EntrepreneurSkill {
+  id: string;
+  category: 'Administração' | 'Vendas' | 'Marketing';
+  name: string;
+  description: string;
+  cost: number;
+  prerequisites: string[];
+  icon: string;
+  effectText: string;
 }

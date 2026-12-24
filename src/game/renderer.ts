@@ -1142,4 +1142,28 @@ export class CityRenderer implements ISceneRenderer {
       ctx.fill();
     }
   }
+
+  public getMinimapData() {
+    const p = this.propertyWorld;
+    const propCenterX = p.x + p.width / 2;
+    const propCenterY = p.y + p.height / 2;
+    const scale = 0.08;
+
+    return {
+      cameraPos: { x: (this.cameraX - propCenterX) * scale, z: (this.cameraY - propCenterY) * scale },
+      cameraAngle: 0,
+      pedestrians: this.pedestrians.map(ped => ({ x: (ped.x - propCenterX) * scale, z: (ped.y - propCenterY) * scale })),
+      cars: this.cars.map(car => ({ x: (car.x - propCenterX) * scale, z: (car.y - propCenterY) * scale })),
+      propertyPos: { x: 0, z: 0 },
+    };
+  }
+
+  public panToWorld(x: number, z: number) {
+    const p = this.propertyWorld;
+    const propCenterX = p.x + p.width / 2;
+    const propCenterY = p.y + p.height / 2;
+    const scale = 0.08;
+    this.cameraX = propCenterX + x / scale;
+    this.cameraY = propCenterY + z / scale;
+  }
 }

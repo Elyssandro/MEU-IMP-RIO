@@ -8,6 +8,7 @@ import { Layers, Loader2, RefreshCw } from 'lucide-react';
 import {
   CameraPreset,
   ISceneRenderer,
+  MinimapEntityData,
   RendererSyncState,
   ResolvedRenderMode,
 } from '../types/graphics';
@@ -25,6 +26,8 @@ export interface SceneViewportHandle {
   centerOnProperty: () => void;
   pan: (dx: number, dy: number) => void;
   setCameraPreset: (preset: CameraPreset) => void;
+  getMinimapData: () => MinimapEntityData | null;
+  panToWorld: (x: number, z: number) => void;
 }
 
 interface SceneViewportProps {
@@ -78,6 +81,8 @@ export const SceneViewport: React.FC<SceneViewportProps> = ({
       centerOnProperty: () => rendererRef.current?.centerOnProperty(),
       pan: (dx, dy) => rendererRef.current?.pan(dx, dy),
       setCameraPreset: (preset) => rendererRef.current?.setCameraPreset(preset),
+      getMinimapData: () => rendererRef.current?.getMinimapData() || null,
+      panToWorld: (x, z) => rendererRef.current?.panToWorld?.(x, z),
     };
     return () => {
       viewportRef.current = null;

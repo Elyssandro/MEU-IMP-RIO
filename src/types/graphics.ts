@@ -61,6 +61,14 @@ export interface SceneRendererCallbacks {
   onFatalError?: (error: Error) => void;
 }
 
+export interface MinimapEntityData {
+  cameraPos: { x: number; z: number };
+  cameraAngle: number;
+  pedestrians: Array<{ x: number; z: number }>;
+  cars: Array<{ x: number; z: number }>;
+  propertyPos: { x: number; z: number };
+}
+
 export interface ISceneRenderer {
   readonly mode: ResolvedRenderMode;
   onPropertyClick?: () => void;
@@ -75,4 +83,6 @@ export interface ISceneRenderer {
   handleClick(screenX: number, screenY: number): void;
   setCameraPreset(preset: CameraPreset): void;
   setQuality(quality: ConcreteGraphicsQuality, dynamicResolution: boolean): void;
+  getMinimapData(): MinimapEntityData;
+  panToWorld?(x: number, z: number): void;
 }

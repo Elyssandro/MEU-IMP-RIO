@@ -1774,4 +1774,30 @@ export class CityRenderer3D implements ISceneRenderer {
     this.scene.environment = null;
     this.renderer.dispose();
   }
+
+  public getMinimapData() {
+    const camX = this.camera.position.x;
+    const camZ = this.camera.position.z;
+    const targetX = this.controls.target.x;
+    const targetZ = this.controls.target.z;
+    const angle = Math.atan2(camX - targetX, camZ - targetZ);
+
+    return {
+      cameraPos: { x: camX, z: camZ },
+      cameraAngle: angle,
+      pedestrians: this.pedestrians.map(p => ({ x: p.group.position.x, z: p.group.position.z })),
+      cars: this.cars.map(c => ({ x: c.group.position.x, z: c.group.position.z })),
+      propertyPos: { x: 0, z: 0 },
+    };
+  }
+
+  public panToWorld(x: number, z: number) {
+    const dx = x - this.controls.target.x;
+    const dz = z - this.controls.target.z;
+    this.controls.target.x += dx;
+    this.controls.target.z += dz;
+    this.camera.position.x += dx;
+    this.camera.position.z += dz;
+    this.controls.update();
+  }
 }
