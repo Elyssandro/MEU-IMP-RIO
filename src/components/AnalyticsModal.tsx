@@ -4,6 +4,17 @@
  */
 
 import React, { useMemo, useState } from 'react';
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+} from 'recharts';
 import { GameSaveData } from '../types/game';
 import { computeBusinessBonuses } from '../game/economy';
 import { ENTERPRISES } from '../game/constants';
@@ -28,9 +39,38 @@ interface AnalyticsModalProps {
 }
 
 type HistoryFilter = 'all' | 'business' | 'renovation' | 'jobs';
+type ChartTab = 'balance' | 'cashflow';
+
+interface ChartTooltipProps {
+  active?: boolean;
+  payload?: Array<{
+    name?: string;
+    value?: number;
+    color?: string;
+  }>;
+  label?: string;
+}
+
+const DarkFinancialTooltip: React.FC<ChartTooltipProps> = ({ active, payload, label }) => {
+  if (!active || !payload || payload.length === 0) return null;
+  return (
+    <div className="rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 shadow-xl text-xs">
+      <div className="font-bold text-slate-200 mb-1">{label}</div>
+      {payload.map((entry, idx) => (
+        <div key={idx} className="flex items-center justify-between gap-4 font-mono-numbers">
+          <span className="text-slate-400">{entry.name}:</span>
+          <span className="font-bold" style={{ color: entry.color || '#34d399' }}>
+            {formatBRL(Number(entry.value ?? 0))}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+};
 
 export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({ gameData, onClose }) => {
   const [filter, setFilter] = useState<HistoryFilter>('all');
+  const [chartTab, setChartTab] = useState<ChartTab>('balance');
 
   const enterprise = ENTERPRISES[gameData.chosenEnterpriseId] || ENTERPRISES.grafica;
   const bonuses = useMemo(
@@ -44,24 +84,74 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({ gameData, onClos
     [gameData.businessLevel, gameData.purchasedUpgrades, gameData.unlockedSkills, gameData.hiredStaff]
   );
 
-  // Série cronológica de saldo para o gráfico SVG (inclui capital inicial para sempre formar linha)
+  // Série cronológica real de saldo para o AreaChart (Recharts)
   const balanceSeries = useMemo(() => {
-    const chrono = [...(gameData.history || [])].reverse().slice(-19);
+    const chrono = [...(gameData.history || [])].reverse().slice(-24);
     if (chrono.length === 0) {
       return [
-        { label: 'Início', day: 1, balance: gameData.money },
-        { label: `Dia ${gameData.day}`, day: gameData.day, balance: gameData.money },
+        { label: 'Início', day: 1, saldo: gameData.money },
+        { label: `Dia ${gameData.day}`, day: gameData.day, saldo: gameData.money },
       ];
     }
     const first = chrono[0];
-    const firstFixed = (first.loanDeduction || 0) + (first.utilityDeduction || 0) + (first.wagesDeduction || 0);
+    const firstFixed =
+      (first.loanDeduction || 0) + (first.utilityDeduction || 0) + (first.wagesDeduction || 0);
     const startBalance = Math.max(0, first.resultingBalance - first.financialChange + firstFixed);
-    const points = [{ label: 'Início', day: Math.max(0, first.day - 1), balance: startBalance }];
+    const points = [
+      { label: 'Início', day: Math.max(0, first.day - 1), saldo: Number(startBalance.toFixed(2)) },
+    ];
     for (const entry of chrono) {
-      points.push({ label: `Dia ${entry.day}`, day: entry.day, balance: entry.resultingBalance });
+      points.push({
+        label: `D${entry.day}`,
+        day: entry.day,
+        saldo: Number(entry.resultingBalance.toFixed(2)),
+      });
     }
     return points;
   }, [gameData.history, gameData.day, gameData.money]);
+
+  // Série diária real de Entradas vs Saídas para o BarChart (Recharts)
+  const dailyCashflowSeries = useMemo(() => {
+    const byDay = new Map<number, { label: string; receitas: number; despesas: number }>();
+    const chrono = [...(gameData.history || [])].reverse();
+    for (const entry of chrono) {
+      const current = byDay.get(entry.day) ?? {
+        label: `Dia ${entry.day}`,
+        receitas: 0,
+        despesas: 0,
+      };
+      if (entry.financialChange >= 0) {
+        current.receitas += entry.financialChange;
+      } else {
+        current.despesas += Math.abs(entry.financialChange);
+      }
+      if (entry.franchiseRoyaltyIncome) {
+        current.receitas += entry.franchiseRoyaltyIncome;
+      }
+      current.despesas +=
+        (entry.loanDeduction || 0) + (entry.utilityDeduction || 0) + (entry.wagesDeduction || 0);
+      byDay.set(entry.day, current);
+    }
+
+    const rows = Array.from(byDay.entries())
+      .sort((a, b) => a[0] - b[0])
+      .slice(-12)
+      .map(([, v]) => ({
+        label: v.label,
+        receitas: Number(v.receitas.toFixed(2)),
+        despesas: Number(v.despesas.toFixed(2)),
+      }));
+
+    if (rows.length === 0) {
+      return [{ label: `Dia ${gameData.day}`, receitas: 0, despesas: 0 }];
+    }
+    return rows;
+  }, [gameData.history, gameData.day]);
+
+  const peakBalance = useMemo(
+    () => Math.max(...balanceSeries.map((p) => p.saldo), gameData.money, 500),
+    [balanceSeries, gameData.money]
+  );
 
   const filteredHistory = useMemo(() => {
     return (gameData.history || []).filter((entry) => {
@@ -79,57 +169,18 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({ gameData, onClos
   const totalInvested =
     (gameData.stats.totalSpentOnRenovation || 0) + (gameData.stats.totalSpentOnUpgrades || 0);
 
-  // Construção do polyline SVG com linhas de grade
-  const chartSvg = useMemo(() => {
-    const width = 560;
-    const height = 136;
-    const padLeft = 58;
-    const padRight = 16;
-    const padTop = 14;
-    const padBottom = 22;
-    const values = balanceSeries.map((p) => p.balance);
-    const minVal = 0;
-    const maxVal = Math.max(...values, 500);
-    const span = Math.max(1, maxVal - minVal);
-    const plotW = width - padLeft - padRight;
-    const plotH = height - padTop - padBottom;
-
-    const points = balanceSeries.map((pt, idx) => {
-      const x =
-        balanceSeries.length === 1
-          ? padLeft + plotW / 2
-          : padLeft + (idx / (balanceSeries.length - 1)) * plotW;
-      const y = padTop + plotH - ((pt.balance - minVal) / span) * plotH;
-      return { x, y, ...pt };
-    });
-
-    const linePath = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
-    const baseY = (padTop + plotH).toFixed(1);
-    const areaPath =
-      points.length > 1
-        ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${baseY} L ${points[0].x.toFixed(1)} ${baseY} Z`
-        : '';
-
-    const yTicks = [0, 0.5, 1].map((t) => ({
-      y: padTop + plotH - t * plotH,
-      value: Math.round(minVal + t * span),
-    }));
-
-    return { width, height, padLeft, padRight, points, linePath, areaPath, maxVal, minVal, yTicks };
-  }, [balanceSeries]);
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-3 sm:p-6">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/88 p-3 sm:p-6">
       <div className="w-full max-w-4xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
         {/* Cabeçalho */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-950/70">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-950/80">
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-sky-400">
               <BarChart3 className="w-4 h-4" />
               <span>GESTÃO & CONTABILIDADE · {enterprise.name.toUpperCase()}</span>
             </div>
             <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
-              Relatório Financeiro & Histórico
+              Relatório Financeiro & Histórico Real
             </h2>
           </div>
 
@@ -192,88 +243,115 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({ gameData, onClos
             </div>
           </div>
 
-          {/* Gráfico de Evolução do Caixa */}
-          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-bold text-slate-200">Evolução do Saldo em Caixa</span>
-              <span className="text-[11px] text-slate-400 font-mono-numbers">
-                Pico: {formatBRL(chartSvg.maxVal)} · Dia {gameData.day}
-              </span>
+          {/* Gráficos Interativos Recharts */}
+          <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="font-bold text-xs text-slate-100 block">
+                  {chartTab === 'balance'
+                    ? 'Evolução do Saldo em Caixa'
+                    : 'Receitas vs Despesas por Dia'}
+                </span>
+                <span className="text-[11px] text-slate-400 font-mono-numbers">
+                  Pico registrado: {formatBRL(peakBalance)} · Dia {gameData.day}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-lg border border-slate-800 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    sound.playClick();
+                    setChartTab('balance');
+                  }}
+                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+                    chartTab === 'balance'
+                      ? 'bg-emerald-600/25 text-emerald-300'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Saldo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sound.playClick();
+                    setChartTab('cashflow');
+                  }}
+                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+                    chartTab === 'cashflow'
+                      ? 'bg-sky-600/25 text-sky-300'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Entradas × Saídas
+                </button>
+              </div>
             </div>
 
-            <div className="w-full overflow-hidden">
-              <svg
-                viewBox={`0 0 ${chartSvg.width} ${chartSvg.height}`}
-                className="w-full h-36 block"
-                role="img"
-                aria-label="Gráfico de evolução do saldo"
-              >
-                <defs>
-                  <linearGradient id="cashflowGrad" x1="0" x2="0" y1="0" y2="1">
-                    <stop offset="0%" stopColor="#10b981" stopOpacity="0.35" />
-                    <stop offset="100%" stopColor="#10b981" stopOpacity="0.02" />
-                  </linearGradient>
-                </defs>
-                {chartSvg.yTicks.map((tick, idx) => (
-                  <g key={idx}>
-                    <line
-                      x1={chartSvg.padLeft}
-                      x2={chartSvg.width - chartSvg.padRight}
-                      y1={tick.y}
-                      y2={tick.y}
-                      stroke="#1e293b"
-                      strokeDasharray="3 3"
-                      strokeWidth="1"
+            <div className="w-full h-48">
+              <ResponsiveContainer width="100%" height="100%">
+                {chartTab === 'balance' ? (
+                  <AreaChart
+                    data={balanceSeries}
+                    margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                  >
+                    <defs>
+                      <linearGradient id="rechartsCashGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#10b981" stopOpacity={0.42} />
+                        <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                    <XAxis
+                      dataKey="label"
+                      stroke="#64748b"
+                      tick={{ fill: '#94a3b8', fontSize: 10 }}
+                      tickLine={false}
                     />
-                    <text
-                      x={chartSvg.padLeft - 6}
-                      y={tick.y + 3.5}
-                      textAnchor="end"
-                      fill="#64748b"
-                      fontSize="9.5"
-                      fontFamily="monospace"
-                    >
-                      R${tick.value}
-                    </text>
-                  </g>
-                ))}
-                {chartSvg.areaPath && <path d={chartSvg.areaPath} fill="url(#cashflowGrad)" />}
-                {chartSvg.points.length > 1 && (
-                  <path
-                    d={chartSvg.linePath}
-                    fill="none"
-                    stroke="#34d399"
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
+                    <YAxis
+                      stroke="#64748b"
+                      tick={{ fill: '#94a3b8', fontSize: 10 }}
+                      tickFormatter={(v) => `R$${v}`}
+                      width={56}
+                      tickLine={false}
+                    />
+                    <Tooltip content={<DarkFinancialTooltip />} />
+                    <Area
+                      type="monotone"
+                      dataKey="saldo"
+                      name="Saldo"
+                      stroke="#34d399"
+                      strokeWidth={2.5}
+                      fill="url(#rechartsCashGrad)"
+                      activeDot={{ r: 5, fill: '#10b981', stroke: '#020617', strokeWidth: 2 }}
+                    />
+                  </AreaChart>
+                ) : (
+                  <BarChart
+                    data={dailyCashflowSeries}
+                    margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                    <XAxis
+                      dataKey="label"
+                      stroke="#64748b"
+                      tick={{ fill: '#94a3b8', fontSize: 10 }}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      stroke="#64748b"
+                      tick={{ fill: '#94a3b8', fontSize: 10 }}
+                      tickFormatter={(v) => `R$${v}`}
+                      width={56}
+                      tickLine={false}
+                    />
+                    <Tooltip content={<DarkFinancialTooltip />} />
+                    <Bar dataKey="receitas" name="Receitas" fill="#34d399" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="despesas" name="Saídas" fill="#f87171" radius={[4, 4, 0, 0]} />
+                  </BarChart>
                 )}
-                {chartSvg.points.map((pt, i) => (
-                  <g key={i}>
-                    <circle
-                      cx={pt.x}
-                      cy={pt.y}
-                      r="3.5"
-                      fill="#10b981"
-                      stroke="#020617"
-                      strokeWidth="1.5"
-                    >
-                      <title>{`${pt.label}: ${formatBRL(pt.balance)}`}</title>
-                    </circle>
-                    {(i === 0 || i === chartSvg.points.length - 1 || chartSvg.points.length <= 6) && (
-                      <text
-                        x={pt.x}
-                        y={chartSvg.height - 5}
-                        textAnchor="middle"
-                        fill="#64748b"
-                        fontSize="9"
-                      >
-                        {pt.label}
-                      </text>
-                    )}
-                  </g>
-                ))}
-              </svg>
+              </ResponsiveContainer>
             </div>
           </div>
 
@@ -283,10 +361,12 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({ gameData, onClos
               <Sparkles className="w-3.5 h-3.5" />
               <span>Indicadores & Bônus Ativos da Operação</span>
             </span>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
               <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
                 <span className="text-[10px] text-slate-400 block">Qualidade Minigames</span>
-                <strong className="text-sky-300 font-mono-numbers">+{bonuses.qualityBonusPoints} pts</strong>
+                <strong className="text-sky-300 font-mono-numbers">
+                  +{bonuses.qualityBonusPoints} pts
+                </strong>
               </div>
               <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
                 <span className="text-[10px] text-slate-400 block">Valor dos Pedidos</span>
@@ -307,9 +387,19 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({ gameData, onClos
                 </strong>
               </div>
               <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
+                <span className="text-[10px] text-slate-400 block">Royalties / Dia</span>
+                <strong className="text-teal-300 font-mono-numbers">
+                  +{formatBRL(bonuses.dailyFranchiseRoyalties)}
+                </strong>
+              </div>
+              <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800">
                 <span className="text-[10px] text-slate-400 block">Custo Fixo / Dia</span>
                 <strong className="text-red-400 font-mono-numbers">
-                  -{formatBRL(bonuses.dailyWages + (gameData.completedActions.includes('consertar_eletricidade') ? 10 : 0))}
+                  -
+                  {formatBRL(
+                    bonuses.dailyWages +
+                      (gameData.completedActions.includes('consertar_eletricidade') ? 10 : 0)
+                  )}
                 </strong>
               </div>
             </div>
@@ -338,7 +428,9 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({ gameData, onClos
                       setFilter(key);
                     }}
                     className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
-                      filter === key ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
+                      filter === key
+                        ? 'bg-slate-800 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
                     {label}
@@ -365,7 +457,8 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({ gameData, onClos
                           <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono-numbers text-[10px] font-bold">
                             Dia {entry.day}
                           </span>
-                          {entry.actionType === 'pedido_minigame' || entry.actionType === 'empresa' ? (
+                          {entry.actionType === 'pedido_minigame' ||
+                          entry.actionType === 'empresa' ? (
                             <Store className="w-3.5 h-3.5 text-emerald-400" />
                           ) : entry.actionType === 'trabalho' ? (
                             <Briefcase className="w-3.5 h-3.5 text-sky-400" />
@@ -388,11 +481,17 @@ export const AnalyticsModal: React.FC<AnalyticsModalProps> = ({ gameData, onClos
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] text-slate-400 line-clamp-2">{entry.description}</p>
+                        <p className="text-[11px] text-slate-400 line-clamp-2">
+                          {entry.description}
+                        </p>
                       </div>
 
                       <div className="text-left sm:text-right shrink-0 font-mono-numbers">
-                        <span className={`font-bold block ${isPos ? 'text-emerald-400' : 'text-red-400'}`}>
+                        <span
+                          className={`font-bold block ${
+                            isPos ? 'text-emerald-400' : 'text-red-400'
+                          }`}
+                        >
                           {isPos ? '+' : '-'}
                           {formatBRL(Math.abs(entry.financialChange))}
                         </span>

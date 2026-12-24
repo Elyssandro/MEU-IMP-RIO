@@ -188,6 +188,7 @@ export interface DayHistoryEntry {
   loanDeduction?: number;
   utilityDeduction?: number;
   wagesDeduction?: number;
+  franchiseRoyaltyIncome?: number;
   missedLoanCount?: number;
   resultingBalance: number;
   reputationChange?: number;
@@ -246,6 +247,7 @@ export interface GameSaveData {
   purchasedUpgrades: string[];
   unlockedSkills: string[];
   hiredStaff: string[];
+  shopLayoutSlots?: string[];
   activeOrders: CustomerOrder[];
   activeEventId?: string | null;
   ordersCompletedToday?: number;
@@ -273,7 +275,12 @@ export interface CameraState {
   zoom: number;
 }
 
-export type EntrepreneurSkillCategory = 'Administração' | 'Vendas' | 'Marketing';
+export type EntrepreneurSkillCategory =
+  | 'Administração'
+  | 'Vendas'
+  | 'Marketing'
+  | 'Logística Avançada'
+  | 'Gestão de Franquias';
 
 export interface EntrepreneurSkill {
   id: string;

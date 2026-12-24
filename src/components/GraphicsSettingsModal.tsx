@@ -27,6 +27,7 @@ import {
 } from '../services/db';
 import { sound } from '../services/audio';
 import { formatBRL } from '../game/money';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface GraphicsSettingsModalProps {
   onClose: () => void;
@@ -381,6 +382,8 @@ export const GraphicsSettingsModal: React.FC<GraphicsSettingsModalProps> = ({
                 <Upload className="w-4 h-4 text-sky-400" />
                 <span>Importar Backup (.JSON)</span>
               </button>
+
+              <PWAInstallButton />
 
               <input
                 ref={fileInputRef}

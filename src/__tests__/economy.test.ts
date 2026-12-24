@@ -164,8 +164,8 @@ describe('Motor Econômico, Melhorias, Eventos Diários e Fechamento', () => {
     expect(rollDailyEvent(2, 5, () => 0.2)).not.toBeNull();
   });
 
-  it('aplica corretamente os bônus passivos da árvore de habilidades (Administração, Vendas e Marketing)', () => {
-    expect(ENTREPRENEUR_SKILLS).toHaveLength(9);
+  it('aplica corretamente os bônus passivos da árvore de habilidades (5 ramos estratégicos)', () => {
+    expect(ENTREPRENEUR_SKILLS).toHaveLength(15);
 
     const skills = computeSkillBonuses([
       'skill_adm_controle_caixa',
@@ -258,5 +258,58 @@ describe('Motor Econômico, Melhorias, Eventos Diários e Fechamento', () => {
     expect(res.suppliesCost).toBe(50);
     expect(res.netProfit).toBeGreaterThan(150);
     expect(res.reputationChange).toBeGreaterThanOrEqual(4);
+  });
+
+  it('aplica corretamente os ramos de Logística Avançada e Gestão de Franquias (velocidade 3D, teto 10 e royalties diários)', () => {
+    const logisticsSkills = [
+      'skill_log_cadeia_agil',
+      'skill_log_estoque_inteligente',
+      'skill_log_hub_distribuicao',
+    ];
+    const franchiseSkills = [
+      'skill_frq_manual_padroes',
+      'skill_frq_licenciamento_marca',
+      'skill_frq_rede_unidades',
+    ];
+
+    const summary = computeSkillBonuses([...logisticsSkills, ...franchiseSkills]);
+    expect(summary.suppliesDiscountRatio).toBe(0.2); // 0.10 + 0.10
+    expect(summary.wasteReductionRatio).toBe(0.15);
+    expect(summary.staffServiceSpeedBonusRatio).toBe(0.33); // 0.18 + 0.15
+    expect(summary.extraDailyOrders).toBe(2);
+    expect(summary.maxOrderLimitCapBonus).toBe(2);
+    expect(summary.qualityBonusPoints).toBe(6);
+    expect(summary.fixedCostDiscountRatio).toBe(0.1);
+    expect(summary.demandBonusRatio).toBe(0.1);
+    expect(summary.netMarginBonusRatio).toBe(0.16); // 0.06 + 0.10
+    expect(summary.reputationGainBonusRatio).toBe(0.2);
+    expect(summary.dailyFranchiseRoyalties).toBe(200); // 65 + 135
+
+    const scaled = computeBusinessBonuses(
+      5,
+      ['upg_func_ajudante', 'upg_exp_deposito_anexo'],
+      [...logisticsSkills, ...franchiseSkills],
+      ['staff_balconista_1']
+    );
+    expect(scaled.dailyOrderLimit).toBe(10); // Teto ampliado para 10 com Centro de Distribuição Integrado
+    expect(scaled.staffServiceSpeedBonusRatio).toBe(0.33);
+    expect(scaled.dailyFranchiseRoyalties).toBe(200);
+
+    const closing = computeDailyClosing(
+      {
+        money: 300,
+        reputation: 70,
+        loans: [],
+        completedActions: ['consertar_eletricidade'],
+        purchasedUpgrades: [],
+        unlockedSkills: franchiseSkills,
+        hiredStaff: [],
+        businessLevel: 3,
+      },
+      null
+    );
+    expect(closing.franchiseRoyaltyIncome).toBe(200);
+    expect(closing.utilityDeduction).toBe(9); // 10 * (1 - 0.10)
+    expect(closing.resultingBalance).toBe(491); // 300 + 200 - 9
   });
 });

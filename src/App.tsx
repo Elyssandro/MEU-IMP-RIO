@@ -75,6 +75,11 @@ import { CompanyUpgradesModal } from './components/CompanyUpgradesModal';
 import { AnalyticsModal } from './components/AnalyticsModal';
 import { EntrepreneurSkillsModal } from './components/EntrepreneurSkillsModal';
 import { StaffManagementModal } from './components/StaffManagementModal';
+import { ShopOrganizerModal } from './components/ShopOrganizerModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { Toaster, toast as sonnerToast } from 'sonner';
+import { createGameLifecycleActor, GameScreenState } from './game/stateMachine';
+import { startInteractiveTutorial } from './services/tutorial';
 
 function createInitialGameData(
   enterpriseId: EnterpriseId = 'grafica',
@@ -141,13 +146,30 @@ export function calculateStage(completed: string[]): PropertyStageId {
 }
 
 export default function App() {
-  const [gameState, setGameState] = useState<'TITLE_MENU' | 'SELECT_ENTERPRISE' | 'PLAYING'>('TITLE_MENU');
+  const lifecycleActorRef = useRef<ReturnType<typeof createGameLifecycleActor> | null>(null);
+  if (!lifecycleActorRef.current) {
+    lifecycleActorRef.current = createGameLifecycleActor().start();
+  }
+  const [gameState, setGameState] = useState<GameScreenState>(() =>
+    String(lifecycleActorRef.current!.getSnapshot().value) as GameScreenState
+  );
   const [savedGame, setSavedGame] = useState<GameSaveData | null>(null);
   const [saveSlots, setSaveSlots] = useState<Record<SaveSlotId, SaveSlotSummary | null>>({
     slot_1: null,
     slot_2: null,
     slot_3: null,
   });
+
+  useEffect(() => {
+    const actor = lifecycleActorRef.current;
+    if (!actor) return;
+    const subscription = actor.subscribe((snapshot) => {
+      setGameState(String(snapshot.value) as GameScreenState);
+    });
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, []);
 
   const soundEnabled = useSettingsStore((s) => s.soundEnabled);
   const setSoundEnabled = useSettingsStore((s) => s.setSoundEnabled);
@@ -171,6 +193,7 @@ export default function App() {
   const [showCompanyUpgrades, setShowCompanyUpgrades] = useState(false);
   const [showEntrepreneurSkills, setShowEntrepreneurSkills] = useState(false);
   const [showStaffManagement, setShowStaffManagement] = useState(false);
+  const [showShopOrganizer, setShowShopOrganizer] = useState(false);
   const [autoServeByStaff, setAutoServeByStaff] = useState(true);
   const [showAnalytics, setShowAnalytics] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -179,19 +202,15 @@ export default function App() {
   const [daySummary, setDaySummary] = useState<DayHistoryEntry | null>(null);
   const [stageUpgradeNotification, setStageUpgradeNotification] = useState<PropertyStageInfo | undefined>(undefined);
 
-  // Toast rápido para feedback imediato
-  const [toast, setToast] = useState<{ message: string; tone: 'success' | 'info' | 'warning' } | null>(null);
-  const toastTimerRef = useRef<number | null>(null);
-
+  // Notificações empilháveis com Sonner
   const showToast = useCallback((message: string, tone: 'success' | 'info' | 'warning' = 'success') => {
-    setToast({ message, tone });
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
+    if (tone === 'warning') {
+      sonnerToast.warning(message, { duration: 3800 });
+    } else if (tone === 'info') {
+      sonnerToast.info(message, { duration: 3400 });
+    } else {
+      sonnerToast.success(message, { duration: 3400 });
     }
-    toastTimerRef.current = window.setTimeout(() => {
-      setToast(null);
-      toastTimerRef.current = null;
-    }, 3400);
   }, []);
 
   // Controle imperativo do viewport 3D/2D e estado de câmera/interação em 1ª e 3ª pessoa
@@ -206,6 +225,7 @@ export default function App() {
     showCompanyUpgrades ||
     showEntrepreneurSkills ||
     showStaffManagement ||
+    showShopOrganizer ||
     showAnalytics ||
     showSettings ||
     showHelp ||
@@ -269,6 +289,7 @@ export default function App() {
         setShowCompanyUpgrades(false);
         setShowEntrepreneurSkills(false);
         setShowStaffManagement(false);
+        setShowShopOrganizer(false);
         setShowAnalytics(false);
         setShowSettings(false);
         setShowHelp(false);
@@ -287,6 +308,11 @@ export default function App() {
       if (e.key === 'u' || e.key === 'U') {
         sound.playClick();
         setShowStaffManagement(true);
+        return;
+      }
+      if (e.key === 'o' || e.key === 'O') {
+        sound.playClick();
+        setShowShopOrganizer(true);
         return;
       }
 
@@ -329,7 +355,15 @@ export default function App() {
   const finalizeDayWithAction = useCallback(
     (
       dataAfterAction: GameSaveData,
-      actionSummary: Omit<DayHistoryEntry, 'resultingBalance' | 'loanDeduction' | 'utilityDeduction' | 'wagesDeduction' | 'missedLoanCount'>,
+      actionSummary: Omit<
+        DayHistoryEntry,
+        | 'resultingBalance'
+        | 'loanDeduction'
+        | 'utilityDeduction'
+        | 'wagesDeduction'
+        | 'franchiseRoyaltyIncome'
+        | 'missedLoanCount'
+      >,
       upgradeInfo?: PropertyStageInfo
     ) => {
       const closing = computeDailyClosing(dataAfterAction, activeEvent);
@@ -340,6 +374,8 @@ export default function App() {
         loanDeduction: closing.loanDeduction > 0 ? closing.loanDeduction : undefined,
         utilityDeduction: closing.utilityDeduction > 0 ? closing.utilityDeduction : undefined,
         wagesDeduction: closing.wagesDeduction > 0 ? closing.wagesDeduction : undefined,
+        franchiseRoyaltyIncome:
+          closing.franchiseRoyaltyIncome > 0 ? closing.franchiseRoyaltyIncome : undefined,
         missedLoanCount: closing.missedLoanCount > 0 ? closing.missedLoanCount : undefined,
         reputationChange: netRepChange !== 0 ? netRepChange : undefined,
         resultingBalance: closing.resultingBalance,
@@ -354,6 +390,10 @@ export default function App() {
         history: [finalSummary, ...dataAfterAction.history],
         stats: {
           ...dataAfterAction.stats,
+          totalEarnedFromBusiness: addMoney(
+            dataAfterAction.stats.totalEarnedFromBusiness || 0,
+            closing.franchiseRoyaltyIncome
+          ),
           totalSpentOnWages: addMoney(dataAfterAction.stats.totalSpentOnWages || 0, closing.wagesDeduction),
         },
       };
@@ -369,7 +409,7 @@ export default function App() {
   const handleStartNewGame = (slotId: SaveSlotId) => {
     sound.playClick();
     setActiveSlotId(slotId);
-    setGameState('SELECT_ENTERPRISE');
+    lifecycleActorRef.current?.send({ type: 'START_NEW_GAME' });
   };
 
   const handleConfirmEnterprise = (
@@ -379,7 +419,7 @@ export default function App() {
   ) => {
     const freshGame = createInitialGameData(enterpriseId, businessName, playerName);
     persistProgress(freshGame, activeSlotId);
-    setGameState('PLAYING');
+    lifecycleActorRef.current?.send({ type: 'CONFIRM_ENTERPRISE', day: freshGame.day });
     sound.playStageUpgrade();
   };
 
@@ -414,7 +454,7 @@ export default function App() {
       setActiveSlotId(slotId);
       setGameData(hydratedGame);
       setSavedGame(hydratedGame);
-      setGameState('PLAYING');
+      lifecycleActorRef.current?.send({ type: 'CONTINUE_GAME', day: hydratedGame.day });
       sound.playClick();
     }
   };
@@ -1019,6 +1059,29 @@ export default function App() {
     showToast(`${candidate.name} foi dispensado(a) da equipe.`, 'info');
   };
 
+  // Reorganizar ordem dos setores da loja (Dnd Kit)
+  const handleReorderShopZones = (nextZoneIds: string[]) => {
+    const updatedData: GameSaveData = {
+      ...gameData,
+      shopLayoutSlots: nextZoneIds,
+    };
+    persistProgress(updatedData);
+    showToast('Layout dos setores da loja atualizado e salvo!', 'success');
+  };
+
+  // Reorganizar prioridade da fila de clientes (Dnd Kit)
+  const handleReorderActiveOrders = (nextOrders: CustomerOrder[]) => {
+    const updatedData: GameSaveData = {
+      ...gameData,
+      activeOrders: nextOrders,
+    };
+    persistProgress(updatedData);
+    const first = nextOrders[0];
+    if (first) {
+      showToast(`Prioridade #1 da fila: ${first.customerName} (${first.title}).`, 'info');
+    }
+  };
+
   // Avançar para o Próximo Dia (fechamento financeiro já foi aplicado e exibido no DaySummaryModal)
   const handleAdvanceDay = () => {
     sound.playDayPassed();
@@ -1141,6 +1204,7 @@ export default function App() {
       timeCyclePaused,
       timeCycleSpeed,
       autoServeByStaff,
+      staffSpeedMultiplier: Number((1 + businessBonuses.staffServiceSpeedBonusRatio).toFixed(2)),
     }),
     [
       gameData.completedActions,
@@ -1156,6 +1220,7 @@ export default function App() {
       gameData.activeOrders,
       gameData.ordersCompletedToday,
       businessBonuses.dailyOrderLimit,
+      businessBonuses.staffServiceSpeedBonusRatio,
       reducedMotion,
       weatherEffectsEnabled,
       timeCyclePaused,
@@ -1187,7 +1252,7 @@ export default function App() {
         {gameState === 'SELECT_ENTERPRISE' && (
           <EnterpriseSelectionScreen
             onConfirm={handleConfirmEnterprise}
-            onCancel={() => setGameState('TITLE_MENU')}
+            onCancel={() => lifecycleActorRef.current?.send({ type: 'CANCEL_ENTERPRISE' })}
           />
         )}
 
@@ -1204,18 +1269,22 @@ export default function App() {
               onOpenUpgrades={() => setShowCompanyUpgrades(true)}
               onOpenSkills={() => setShowEntrepreneurSkills(true)}
               onOpenStaff={() => setShowStaffManagement(true)}
+              onOpenShopOrganizer={() => setShowShopOrganizer(true)}
+              onStartTutorial={() => startInteractiveTutorial()}
               onOpenAnalytics={() => setShowAnalytics(true)}
               onOpenSettings={() => setShowSettings(true)}
               onOpenHelp={() => setShowHelp(true)}
               onEndDayNow={handleEndDayNow}
               onReturnToMenu={() => {
                 persistProgress(gameData, activeSlotId);
-                setGameState('TITLE_MENU');
+                lifecycleActorRef.current?.send({ type: 'RETURN_TO_MENU' });
               }}
               onZoomIn={() => viewportRef.current?.zoomIn()}
               onZoomOut={() => viewportRef.current?.zoomOut()}
               onCenterCamera={() => viewportRef.current?.centerOnProperty()}
               onSetCameraPreset={(preset) => viewportRef.current?.setCameraPreset(preset)}
+              getMinimapData={() => viewportRef.current?.getMinimapData() ?? null}
+              onPanToWorld={(x, z) => viewportRef.current?.panToWorld(x, z)}
               activeCameraPreset={activeCameraPreset}
               nearbyInteraction={nearbyInteraction}
               environmentSnapshot={environmentSnapshot}
@@ -1233,23 +1302,6 @@ export default function App() {
               onToggleTimeCycleSpeed={() => setTimeCycleSpeed(timeCycleSpeed === 1 ? 2 : 1)}
             />
 
-            {/* Toast de Feedback Instantâneo */}
-            {toast && (
-              <div
-                role="status"
-                aria-live="polite"
-                className={`fixed top-20 left-1/2 -translate-x-1/2 z-[60] px-4 py-2.5 rounded-xl border text-xs font-bold shadow-2xl animate-in fade-in duration-200 max-w-md text-center ${
-                  toast.tone === 'warning'
-                    ? 'bg-amber-950/95 border-amber-500/60 text-amber-100'
-                    : toast.tone === 'info'
-                    ? 'bg-sky-950/95 border-sky-500/60 text-sky-100'
-                    : 'bg-emerald-950/95 border-emerald-500/60 text-emerald-100'
-                }`}
-              >
-                {toast.message}
-              </div>
-            )}
-
             {/* Viewport 3D/2D isolado em ErrorBoundary próprio */}
             <ErrorBoundary scope="viewport" onSwitchTo2D={() => setRenderMode('2d')}>
               <SceneViewport
@@ -1260,7 +1312,14 @@ export default function App() {
                 onCameraPresetChange={setActiveCameraPreset}
                 onNearbyInteractionChange={setNearbyInteraction}
                 onWorldInteract={handleWorldInteract}
-                onEnvironmentChange={setEnvironmentSnapshot}
+                onEnvironmentChange={(snapshot) => {
+                  setEnvironmentSnapshot(snapshot);
+                  lifecycleActorRef.current?.send({
+                    type: 'SYNC_WORKDAY',
+                    day: gameData.day,
+                    hour: snapshot.timeOfDay,
+                  });
+                }}
                 onStaffCompleteOrder={handleStaffCompleteOrder}
                 viewportRef={viewportRef}
               />
@@ -1345,6 +1404,15 @@ export default function App() {
               />
             )}
 
+            {showShopOrganizer && (
+              <ShopOrganizerModal
+                gameData={gameData}
+                onClose={() => setShowShopOrganizer(false)}
+                onReorderZones={handleReorderShopZones}
+                onReorderOrders={handleReorderActiveOrders}
+              />
+            )}
+
             {showAnalytics && (
               <AnalyticsModal
                 gameData={gameData}
@@ -1391,6 +1459,9 @@ export default function App() {
             }}
           />
         )}
+
+        <Toaster theme="dark" position="top-center" richColors closeButton />
+        <OfflineIndicator />
       </div>
     </ErrorBoundary>
   );

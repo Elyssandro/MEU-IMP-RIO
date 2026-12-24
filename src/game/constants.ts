@@ -1705,6 +1705,10 @@ export function generateDailyOrders(
   const hasHighTicketSkill = unlockedSkills.includes('skill_vnd_fechamento_alto_ticket');
   const hasVitrineSkill = unlockedSkills.includes('skill_mkt_vitrine_magnetica');
   const hasStrategicBuyingSkill = unlockedSkills.includes('skill_adm_compras_estrategicas');
+  const hasLogSupplySkill = unlockedSkills.includes('skill_log_cadeia_agil');
+  const hasLogRoutesSkill = unlockedSkills.includes('skill_log_estoque_inteligente');
+  const hasLogHubSkill = unlockedSkills.includes('skill_log_hub_distribuicao');
+  const hasFranchiseLicenseSkill = unlockedSkills.includes('skill_frq_licenciamento_marca');
 
   let staffExtraSlots = 0;
   let staffSuppliesDiscount = 0;
@@ -1735,22 +1739,33 @@ export function generateDailyOrders(
     (hasAnnex ? 1 : 0) +
     (hasTotem ? 1 : 0) +
     (hasHighTicketSkill ? 1 : 0) +
+    (hasLogRoutesSkill ? 1 : 0) +
+    (hasLogHubSkill ? 1 : 0) +
     staffExtraSlots;
-  const dailyCapacity = Math.min(8, baseMax + extraSlots);
+  const maxOrderCap = hasLogHubSkill ? 10 : 8;
+  const dailyCapacity = Math.min(maxOrderCap, baseMax + extraSlots);
   // Gera fila suficiente para preencher toda a capacidade diária (mínimo 3 pedidos)
-  const maxOrders = Math.min(8, Math.max(3, dailyCapacity));
+  const maxOrders = Math.min(maxOrderCap, Math.max(3, dailyCapacity));
 
-  // Soma real do customerDemandBonus das melhorias compradas + Marketing passivo
+  // Soma real do customerDemandBonus das melhorias compradas + Marketing/Franquias passivo
   const totalDemandBonus = purchasedUpgrades.reduce((acc, upgId) => {
     const found = BUSINESS_UPGRADES.find((u) => u.id === upgId);
     return acc + (found?.customerDemandBonus ?? 0);
   }, 0);
-  const demandMultiplier = 1 + totalDemandBonus / 250 + (hasVitrineSkill ? 0.12 : 0);
+  const demandMultiplier =
+    1 +
+    totalDemandBonus / 250 +
+    (hasVitrineSkill ? 0.12 : 0) +
+    (hasFranchiseLicenseSkill ? 0.1 : 0);
   const eventBudgetMult = activeEvent?.orderBudgetMultiplier ?? 1;
   const eventSuppliesMult = activeEvent?.suppliesCostMultiplier ?? 1;
   const totalSuppliesDiscount = Math.min(
-    0.48,
-    (hasWholesale ? 0.25 : 0) + (hasStrategicBuyingSkill ? 0.12 : 0) + staffSuppliesDiscount
+    0.55,
+    (hasWholesale ? 0.25 : 0) +
+      (hasStrategicBuyingSkill ? 0.12 : 0) +
+      (hasLogSupplySkill ? 0.1 : 0) +
+      (hasLogHubSkill ? 0.1 : 0) +
+      staffSuppliesDiscount
   );
   const suppliesDiscountMult = 1 - totalSuppliesDiscount;
 
@@ -1912,6 +1927,76 @@ export const ENTREPRENEUR_SKILLS: EntrepreneurSkill[] = [
     prerequisites: ['skill_mkt_vitrine_magnetica'],
     icon: 'Star',
     effectText: '+25% extra no ganho de reputação e -35% de perda em falhas.',
+  },
+
+  // Ramo: Logística Avançada (3 Níveis)
+  {
+    id: 'skill_log_cadeia_agil',
+    category: 'Logística Avançada',
+    tier: 1,
+    name: 'Cadeia de Suprimentos Ágil',
+    description: 'Sincroniza reposições frequentes com fornecedores para baratear lotes e cortar avarias.',
+    cost: 260,
+    prerequisites: [],
+    icon: 'Truck',
+    effectText: '-10% no custo de insumos e -15% em desperdício por falha.',
+  },
+  {
+    id: 'skill_log_estoque_inteligente',
+    category: 'Logística Avançada',
+    tier: 2,
+    name: 'Estoque Inteligente & Rotas',
+    description: 'Organiza o estoque por curva de giro e acelera o despacho de pedidos no balcão 3D.',
+    cost: 480,
+    prerequisites: ['skill_log_cadeia_agil'],
+    icon: 'Boxes',
+    effectText: '+1 atendimento/dia e +18% de velocidade no atendimento da equipe 3D.',
+  },
+  {
+    id: 'skill_log_hub_distribuicao',
+    category: 'Logística Avançada',
+    tier: 3,
+    name: 'Centro de Distribuição Integrado',
+    description: 'Integra compras em escala e fluxo expresso para multiplicar o volume diário da operação.',
+    cost: 820,
+    prerequisites: ['skill_log_estoque_inteligente'],
+    icon: 'Workflow',
+    effectText: '-10% extra em insumos, +15% velocidade da equipe 3D, +6% margem e teto de até 10 atend./dia.',
+  },
+
+  // Ramo: Gestão de Franquias (3 Níveis)
+  {
+    id: 'skill_frq_manual_padroes',
+    category: 'Gestão de Franquias',
+    tier: 1,
+    name: 'Manual de Padronização',
+    description: 'Documenta receitas, atendimento e processos replicáveis para transformar a loja em modelo franqueável.',
+    cost: 320,
+    prerequisites: [],
+    icon: 'BookOpenCheck',
+    effectText: '+6 pontos de qualidade nos atendimentos e -10% nos custos fixos diários.',
+  },
+  {
+    id: 'skill_frq_licenciamento_marca',
+    category: 'Gestão de Franquias',
+    tier: 2,
+    name: 'Licenciamento & Royalties',
+    description: 'Licencia sua marca para unidades parceiras na região, garantindo receita diária de royalties.',
+    cost: 620,
+    prerequisites: ['skill_frq_manual_padroes'],
+    icon: 'Building2',
+    effectText: '+R$ 65/dia em royalties no fechamento do dia e +10% no valor dos pedidos.',
+  },
+  {
+    id: 'skill_frq_rede_unidades',
+    category: 'Gestão de Franquias',
+    tier: 3,
+    name: 'Rede de Franquias Consolidada',
+    description: 'Expande sua rede franqueada com governança centralizada, multiplicando royalties e prestígio.',
+    cost: 1100,
+    prerequisites: ['skill_frq_licenciamento_marca'],
+    icon: 'Network',
+    effectText: '+R$ 135/dia extra em royalties (R$ 200/dia total), +10% de margem e +20% de reputação.',
   },
 ];
 

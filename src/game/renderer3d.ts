@@ -68,6 +68,8 @@ import {
   WORKDAY_START_HOUR,
 } from './graphics/environmentCycle';
 import { ShopActorsManager } from './graphics/shopActors';
+import { attachBoundsTree, installThreeMeshBVH } from './graphics/bvhSetup';
+import { CityBehavioralAI } from './graphics/cityAI';
 
 interface CarEntity {
   group: THREE.Group;
@@ -193,6 +195,7 @@ export class CityRenderer3D implements ISceneRenderer {
   private timeCyclePaused = false;
   private timeCycleSpeed: TimeCycleSpeed = 1;
   private autoServeByStaff = true;
+  private staffSpeedMultiplier = 1;
   private lastPropertySignature = '';
   private lastMilestoneScore = -1;
 
@@ -246,6 +249,7 @@ export class CityRenderer3D implements ISceneRenderer {
   // Entidades dinâmicas
   private cars: CarEntity[] = [];
   private pedestrians: PedestrianEntity[] = [];
+  private cityAI: CityBehavioralAI;
   private particles: CelebrationParticle[] = [];
   private stationMarkers: StationMarker[] = [];
 
@@ -349,9 +353,11 @@ export class CityRenderer3D implements ISceneRenderer {
     this.controls.target.copy(this.cameraTarget);
     this.controls.addEventListener('start', this.handleControlsStart);
 
-    // 6. Raycasting
+    // 6. Raycasting acelerado com three-mesh-bvh + IA comportamental Yuka
+    installThreeMeshBVH();
     this.raycaster = new THREE.Raycaster();
     this.mouse = new THREE.Vector2();
+    this.cityAI = new CityBehavioralAI(8);
 
     // 7. Grupos Hierárquicos
     this.cityGroup = new THREE.Group();
@@ -996,6 +1002,7 @@ export class CityRenderer3D implements ISceneRenderer {
     this.timeCyclePaused = Boolean(state.timeCyclePaused);
     this.timeCycleSpeed = state.timeCycleSpeed ?? 1;
     this.autoServeByStaff = state.autoServeByStaff ?? true;
+    this.staffSpeedMultiplier = state.staffSpeedMultiplier ?? 1;
 
     const theme = ENTERPRISE_THEME[this.chosenEnterpriseId] ?? ENTERPRISE_THEME.grafica;
     this.playerRig.setThemeColor(theme.hex);
@@ -1022,6 +1029,7 @@ export class CityRenderer3D implements ISceneRenderer {
       shadowsEnabled: profile.shadowsEnabled,
       isWorkdayEnd: this.timeOfDay >= WORKDAY_END_HOUR - 0.5,
       autoServeByStaff: this.autoServeByStaff,
+      staffSpeedMultiplier: this.staffSpeedMultiplier,
     });
 
     const milestoneScore =
@@ -1817,6 +1825,7 @@ export class CityRenderer3D implements ISceneRenderer {
     const hitMat = this.pool.getBasicMaterial('prop_hitbox_mat', { visible: false });
     this.propertyHitMesh = new THREE.Mesh(hitGeo, hitMat);
     this.propertyHitMesh.position.set(0, h / 2, 0);
+    attachBoundsTree(this.propertyHitMesh);
     this.propertyGroup.add(this.propertyHitMesh);
   }
 
@@ -1970,13 +1979,15 @@ export class CityRenderer3D implements ISceneRenderer {
     }
   }
 
-  // --- Pedestres 3D Articulados ---
+  // --- Pedestres 3D Articulados com IA Comportamental Yuka ---
   private initPedestrians(shadowsEnabled: boolean) {
-    const shirtColors = [0x38bdf8, 0xef4444, 0x10b981, 0xa855f7, 0xf97316, 0xeab308];
+    const shirtColors = [0x38bdf8, 0xef4444, 0x10b981, 0xa855f7, 0xf97316, 0xeab308, 0x14b8a6, 0xf43f5e];
     const skinColors = [0xe6b58a, 0xc68652, 0xf3cfb6, 0x8d5524];
     const hairColors = [0x1c1411, 0x451a03, 0x0f172a, 0x713f12];
+    const agents = this.cityAI.getAgentStates();
 
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < agents.length; i++) {
+      const agent = agents[i];
       const { group, legs, arms } = createDetailedPedestrian(
         this.pool,
         shirtColors[i % shirtColors.length],
@@ -1985,19 +1996,17 @@ export class CityRenderer3D implements ISceneRenderer {
         i % 2 === 0,
         shadowsEnabled
       );
-      const isFrontSidewalk = i < 4;
-      const dir = i % 2 === 0 ? 1 : -1;
-      group.position.set(-18 + i * 6.5, 0.2, isFrontSidewalk ? 6.8 : 22.8);
-      group.rotation.y = dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+      group.position.set(agent.x, 0.2, agent.z);
+      group.rotation.y = agent.rotationY;
       this.pedestriansGroup.add(group);
 
       this.pedestrians.push({
         group,
         legs,
         arms,
-        path: isFrontSidewalk ? 'sidewalk_front' : 'sidewalk_cross',
-        direction: dir,
-        speed: 1.55 + (i % 3) * 0.28,
+        path: agent.z < 12 ? 'sidewalk_front' : 'sidewalk_cross',
+        direction: agent.rotationY >= 0 ? 1 : -1,
+        speed: agent.speed,
       });
     }
   }
@@ -2589,22 +2598,29 @@ export class CityRenderer3D implements ISceneRenderer {
       }
     }
 
-    // 6. Animação dos Pedestres 3D Articulados
-    for (const ped of this.pedestrians) {
-      ped.group.position.x += ped.direction * ped.speed * delta;
-      const swing = Math.sin(time * 5.2 * ped.speed) * 0.48;
+    // 6. Animação dos Pedestres 3D guiados por IA Comportamental Yuka
+    const shopOperational =
+      this.currentStage >= 5 && this.specializedActionsCompleted.length > 0;
+    this.cityAI.step(delta, shopOperational);
+    const agentStates = this.cityAI.getAgentStates();
+    for (let i = 0; i < this.pedestrians.length && i < agentStates.length; i++) {
+      const ped = this.pedestrians[i];
+      const agent = agentStates[i];
+      ped.group.position.x = agent.x;
+      ped.group.position.z = agent.z;
+
+      // Suavizar rotação do pedestre para curvas naturais
+      let angleDiff = agent.rotationY - ped.group.rotation.y;
+      while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+      while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+      ped.group.rotation.y += angleDiff * Math.min(1, delta * 8);
+
+      const moveBlend = Math.min(1, agent.speed / 1.4);
+      const swing = Math.sin(time * 5.2 * Math.max(0.8, agent.speed)) * 0.48 * moveBlend;
       if (ped.legs[0]) ped.legs[0].rotation.x = swing;
       if (ped.legs[1]) ped.legs[1].rotation.x = -swing;
       if (ped.arms[0]) ped.arms[0].rotation.x = -swing * 0.7;
       if (ped.arms[1]) ped.arms[1].rotation.x = swing * 0.7;
-
-      if (ped.direction > 0 && ped.group.position.x > 30) {
-        ped.direction = -1;
-        ped.group.rotation.y = -Math.PI / 2;
-      } else if (ped.direction < 0 && ped.group.position.x < -30) {
-        ped.direction = 1;
-        ped.group.rotation.y = Math.PI / 2;
-      }
     }
 
     // 6B. Atualizar Clientes na Fila, Funcionários 3D e Ciclo Dia/Noite + Clima
@@ -2674,6 +2690,7 @@ export class CityRenderer3D implements ISceneRenderer {
     this.controls.removeEventListener('start', this.handleControlsStart);
     this.controls.dispose();
     this.shopActors.dispose();
+    this.cityAI.dispose();
 
     disposeObject3D(this.scene, this.pool.sharedGeometrySet, this.pool.sharedMaterialSet);
     this.pool.disposeAll();

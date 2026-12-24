@@ -357,6 +357,7 @@ export class ShopActorsManager {
   private isWorkdayEnd = false;
   private isShopOpen = false;
   private autoServeByStaff = true;
+  private staffSpeedMultiplier = 1;
   private activeServeOrderId: string | null = null;
   private activeServeProgress = 0;
   private serviceCooldown = 0;
@@ -434,6 +435,7 @@ export class ShopActorsManager {
     shadowsEnabled: boolean;
     isWorkdayEnd?: boolean;
     autoServeByStaff?: boolean;
+    staffSpeedMultiplier?: number;
   }): void {
     const {
       isShopOpen,
@@ -444,10 +446,12 @@ export class ShopActorsManager {
       shadowsEnabled,
       isWorkdayEnd = false,
       autoServeByStaff = true,
+      staffSpeedMultiplier = 1,
     } = params;
     this.isShopOpen = isShopOpen;
     this.isWorkdayEnd = isWorkdayEnd;
     this.autoServeByStaff = autoServeByStaff;
+    this.staffSpeedMultiplier = Math.max(1, staffSpeedMultiplier);
 
     // 1. Sincronizar Balconistas, Auxiliares e Funcionários 3D Contratados
     this.syncEmployees(hiredStaff, purchasedUpgrades, themeHex, shadowsEnabled);
@@ -970,12 +974,12 @@ export class ShopActorsManager {
       this.activeServeProgress = 0;
     }
 
-    // Velocidade baseada na equipe contratada (1 balconista ~13s, 2 balconistas + auxiliares ~6.5s)
+    // Velocidade baseada na equipe contratada + Logística Avançada (1 balconista ~13s, otimizado até ~4.0s)
     const hasSenior = activeBalconistas.some((b) => b.id === 'staff_balconista_2');
     const baseSeconds = activeBalconistas.length >= 2 ? 8.5 : hasSenior ? 10.5 : 13.0;
-    const auxSpeedBoost = 1 + Math.min(3, activeAuxiliaresCount) * 0.16;
+    const auxSpeedBoost = (1 + Math.min(3, activeAuxiliaresCount) * 0.16) * this.staffSpeedMultiplier;
     const speedScale = options?.timeScale ?? 1;
-    const effectiveSeconds = Math.max(5.5, baseSeconds / auxSpeedBoost);
+    const effectiveSeconds = Math.max(4.0, baseSeconds / auxSpeedBoost);
 
     this.activeServeProgress = Math.min(
       1,

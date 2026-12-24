@@ -33,7 +33,11 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
   const isPositive = summary.financialChange >= 0;
   const fixedDeductions =
     (summary.loanDeduction || 0) + (summary.utilityDeduction || 0) + (summary.wagesDeduction || 0);
-  const previousBalance = Math.max(0, summary.resultingBalance - summary.financialChange + fixedDeductions);
+  const franchiseRoyalties = summary.franchiseRoyaltyIncome || 0;
+  const previousBalance = Math.max(
+    0,
+    summary.resultingBalance - summary.financialChange + fixedDeductions - franchiseRoyalties
+  );
   const nextDayForecast = getNextDayWeather(summary.day);
 
   return (
@@ -115,6 +119,15 @@ export const DaySummaryModal: React.FC<DaySummaryModalProps> = ({
               {Math.abs(summary.financialChange).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
             </span>
           </div>
+
+          {franchiseRoyalties > 0 && (
+            <div className="flex items-center justify-between text-xs text-violet-300">
+              <span>Royalties da Rede de Franquias</span>
+              <span className="font-mono-numbers font-bold">
+                +R$ {franchiseRoyalties.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+              </span>
+            </div>
+          )}
 
           {summary.loanDeduction !== undefined && summary.loanDeduction > 0 && (
             <div className="flex items-center justify-between text-xs text-red-400">

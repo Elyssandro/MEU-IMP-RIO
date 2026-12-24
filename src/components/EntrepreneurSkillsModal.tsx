@@ -28,6 +28,12 @@ import {
   Globe,
   Star,
   GraduationCap,
+  Truck,
+  Boxes,
+  Workflow,
+  BookOpenCheck,
+  Building2,
+  Network,
 } from 'lucide-react';
 
 interface EntrepreneurSkillsModalProps {
@@ -67,9 +73,29 @@ const BRANCH_META: Record<
     activeSurface: 'bg-amber-950/25',
     connectorActive: 'bg-amber-500',
   },
+  'Logística Avançada': {
+    subtitle: 'Cadeia de insumos, velocidade da equipe 3D e alto volume',
+    accentText: 'text-cyan-400',
+    activeBorder: 'border-cyan-500/60',
+    activeSurface: 'bg-cyan-950/25',
+    connectorActive: 'bg-cyan-500',
+  },
+  'Gestão de Franquias': {
+    subtitle: 'Padronização, licenciamento e royalties diários passivos',
+    accentText: 'text-violet-400',
+    activeBorder: 'border-violet-500/60',
+    activeSurface: 'bg-violet-950/25',
+    connectorActive: 'bg-violet-500',
+  },
 };
 
-const CATEGORIES: EntrepreneurSkillCategory[] = ['Administração', 'Vendas', 'Marketing'];
+const CATEGORIES: EntrepreneurSkillCategory[] = [
+  'Administração',
+  'Vendas',
+  'Marketing',
+  'Logística Avançada',
+  'Gestão de Franquias',
+];
 
 function renderSkillIcon(iconName: string, active: boolean) {
   const cls = active ? 'w-4 h-4 text-white' : 'w-4 h-4 text-slate-300';
@@ -92,6 +118,18 @@ function renderSkillIcon(iconName: string, active: boolean) {
       return <Globe className={cls} />;
     case 'Star':
       return <Star className={cls} />;
+    case 'Truck':
+      return <Truck className={cls} />;
+    case 'Boxes':
+      return <Boxes className={cls} />;
+    case 'Workflow':
+      return <Workflow className={cls} />;
+    case 'BookOpenCheck':
+      return <BookOpenCheck className={cls} />;
+    case 'Building2':
+      return <Building2 className={cls} />;
+    case 'Network':
+      return <Network className={cls} />;
     default:
       return <GraduationCap className={cls} />;
   }
@@ -125,7 +163,7 @@ export const EntrepreneurSkillsModal: React.FC<EntrepreneurSkillsModalProps> = (
       aria-label="Árvore de Habilidades do Empreendedor"
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/88 p-3 sm:p-5"
     >
-      <div className="relative w-full max-w-6xl max-h-[90vh] bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+      <div className="relative w-full max-w-7xl max-h-[90vh] bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
         {/* Cabeçalho */}
         <div className="flex items-center justify-between gap-4 px-5 sm:px-6 py-4 bg-slate-950 border-b border-slate-800">
           <div className="min-w-0">
@@ -133,7 +171,7 @@ export const EntrepreneurSkillsModal: React.FC<EntrepreneurSkillsModalProps> = (
               Árvore de Habilidades do Empreendedor
             </h2>
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 mt-0.5">
-              <span>Melhorias passivas permanentes</span>
+              <span>5 ramos estratégicos com passivas permanentes</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono-numbers text-slate-300">
                 {unlockedCount} de {totalSkills} desbloqueadas
@@ -162,8 +200,8 @@ export const EntrepreneurSkillsModal: React.FC<EntrepreneurSkillsModalProps> = (
         </div>
 
         {/* Resumo dos Bônus Passivos Ativos + Filtro de Ramo */}
-        <div className="px-5 sm:px-6 py-3 bg-slate-950/60 border-b border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+        <div className="px-5 sm:px-6 py-3 bg-slate-950/60 border-b border-slate-800 flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-xs">
             <span className="text-slate-400 font-medium">Bônus ativos:</span>
             <span className="font-mono-numbers text-slate-200">
               Custos fixos{' '}
@@ -187,9 +225,16 @@ export const EntrepreneurSkillsModal: React.FC<EntrepreneurSkillsModalProps> = (
             </span>
             <span className="text-slate-700" aria-hidden="true">·</span>
             <span className="font-mono-numbers text-slate-200">
-              Gorjetas{' '}
-              <strong className={summary.tipBonusRatio > 0 ? 'text-emerald-400' : 'text-slate-500'}>
-                +{Math.round(summary.tipBonusRatio * 100)}%
+              Vel. Equipe 3D{' '}
+              <strong className={summary.staffServiceSpeedBonusRatio > 0 ? 'text-cyan-400' : 'text-slate-500'}>
+                +{Math.round(summary.staffServiceSpeedBonusRatio * 100)}%
+              </strong>
+            </span>
+            <span className="text-slate-700" aria-hidden="true">·</span>
+            <span className="font-mono-numbers text-slate-200">
+              Royalties{' '}
+              <strong className={summary.dailyFranchiseRoyalties > 0 ? 'text-violet-400' : 'text-slate-500'}>
+                +{formatBRL(summary.dailyFranchiseRoyalties)}/dia
               </strong>
             </span>
             <span className="text-slate-700" aria-hidden="true">·</span>
@@ -201,7 +246,7 @@ export const EntrepreneurSkillsModal: React.FC<EntrepreneurSkillsModalProps> = (
             </span>
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-slate-900 border border-slate-800 rounded-lg self-start lg:self-auto">
+          <div className="flex items-center gap-1 p-1 bg-slate-900 border border-slate-800 rounded-lg overflow-x-auto max-w-full">
             {(['Todas', ...CATEGORIES] as const).map((tab) => (
               <button
                 key={tab}
@@ -221,10 +266,12 @@ export const EntrepreneurSkillsModal: React.FC<EntrepreneurSkillsModalProps> = (
           </div>
         </div>
 
-        {/* Grade da Árvore (3 Ramos Conectados em Níveis 1 → 2 → 3) */}
+        {/* Grade da Árvore (5 Ramos Conectados em Níveis 1 → 2 → 3) */}
         <div
           className={`flex-1 overflow-y-auto p-5 sm:p-6 grid gap-6 ${
-            visibleBranches.length === 1 ? 'grid-cols-1 max-w-2xl mx-auto w-full' : 'grid-cols-1 lg:grid-cols-3'
+            visibleBranches.length === 1
+              ? 'grid-cols-1 max-w-2xl mx-auto w-full'
+              : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3'
           }`}
         >
           {visibleBranches.map((category) => {

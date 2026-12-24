@@ -103,6 +103,7 @@ export interface RendererSyncState {
   timeCyclePaused?: boolean;
   timeCycleSpeed?: TimeCycleSpeed;
   autoServeByStaff?: boolean;
+  staffSpeedMultiplier?: number;
 }
 
 export interface SceneRendererCallbacks {

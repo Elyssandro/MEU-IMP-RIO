@@ -39,16 +39,21 @@ import {
   Pause,
   Play,
   GraduationCap,
+  LayoutGrid,
+  Sparkle,
 } from 'lucide-react';
 import { sound } from '../services/audio';
 import {
   CameraPreset,
   EnvironmentSnapshot,
+  MinimapEntityData,
   NearbyInteraction,
   ResolvedRenderMode,
   TimeCycleSpeed,
   WorldInteractionAction,
 } from '../types/graphics';
+import { CityMinimap } from './CityMinimap';
+import appEmblemArt from '../assets/images/empire_app_icon_1798154271361.jpg';
 
 interface HUDProps {
   gameData: GameSaveData;
@@ -61,6 +66,8 @@ interface HUDProps {
   onOpenUpgrades?: () => void;
   onOpenSkills?: () => void;
   onOpenStaff?: () => void;
+  onOpenShopOrganizer?: () => void;
+  onStartTutorial?: () => void;
   onOpenAnalytics: () => void;
   onOpenSettings: () => void;
   onOpenHelp: () => void;
@@ -70,6 +77,8 @@ interface HUDProps {
   onZoomOut: () => void;
   onCenterCamera: () => void;
   onSetCameraPreset?: (preset: CameraPreset) => void;
+  getMinimapData?: () => MinimapEntityData | null;
+  onPanToWorld?: (x: number, z: number) => void;
   activeCameraPreset: CameraPreset;
   nearbyInteraction: NearbyInteraction | null;
   environmentSnapshot?: EnvironmentSnapshot | null;
@@ -95,6 +104,8 @@ export const HUD: React.FC<HUDProps> = ({
   onOpenUpgrades,
   onOpenSkills,
   onOpenStaff,
+  onOpenShopOrganizer,
+  onStartTutorial,
   onOpenAnalytics,
   onOpenSettings,
   onOpenHelp,
@@ -104,6 +115,8 @@ export const HUD: React.FC<HUDProps> = ({
   onZoomOut,
   onCenterCamera,
   onSetCameraPreset,
+  getMinimapData,
+  onPanToWorld,
   activeCameraPreset,
   nearbyInteraction,
   environmentSnapshot,
@@ -140,7 +153,7 @@ export const HUD: React.FC<HUDProps> = ({
       <header className="absolute top-0 left-0 right-0 z-30 bg-slate-950/95 border-b border-slate-800">
         <div className="flex items-center justify-between gap-3 md:gap-6 px-3 md:px-6 py-2.5">
           {/* Zona 1: Wordmark */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => {
                 sound.playClick();
@@ -152,13 +165,27 @@ export const HUD: React.FC<HUDProps> = ({
             >
               <Home className="w-4 h-4" />
             </button>
-            <span className="text-base font-extrabold tracking-tight text-white whitespace-nowrap shrink-0">
-              MEU IMPÉRIO
-            </span>
+            <img
+              src={appEmblemArt}
+              alt=""
+              aria-hidden="true"
+              className="w-7 h-7 rounded-md border border-amber-400/35 object-cover shrink-0 hidden sm:block"
+            />
+            <div className="leading-none">
+              <span className="block text-sm font-black tracking-tight text-white whitespace-nowrap shrink-0">
+                IMPÉRIO COMERCIAL
+              </span>
+              <span className="hidden sm:block text-[9px] font-bold tracking-[0.18em] text-emerald-400 uppercase mt-0.5">
+                Meu Império 3D
+              </span>
+            </div>
           </div>
 
           {/* Zona 2: Métricas em linha única (desktop) */}
-          <nav className="hidden lg:flex items-center gap-2.5 xl:gap-4 text-xs font-medium text-slate-300 min-w-0">
+          <nav
+            data-tour="brand-metrics"
+            className="hidden lg:flex items-center gap-2.5 xl:gap-4 text-xs font-medium text-slate-300 min-w-0"
+          >
             <div className="flex items-center gap-1 whitespace-nowrap shrink-0">
               <span className="text-slate-400">Saldo:</span>
               <span className="font-bold text-emerald-400 font-mono-numbers text-sm">
@@ -261,6 +288,7 @@ export const HUD: React.FC<HUDProps> = ({
 
             {onOpenSkills && (
               <button
+                data-tour="skills-btn"
                 onClick={() => {
                   sound.playClick();
                   onOpenSkills();
@@ -275,6 +303,7 @@ export const HUD: React.FC<HUDProps> = ({
 
             {onOpenStaff && (
               <button
+                data-tour="staff-btn"
                 onClick={() => {
                   sound.playClick();
                   onOpenStaff();
@@ -286,6 +315,21 @@ export const HUD: React.FC<HUDProps> = ({
                 <span className="hidden sm:inline">
                   Funcionários{(gameData.hiredStaff?.length || 0) > 0 ? ` (${gameData.hiredStaff!.length})` : ''}
                 </span>
+              </button>
+            )}
+
+            {onOpenShopOrganizer && (
+              <button
+                data-tour="organizer-btn"
+                onClick={() => {
+                  sound.playClick();
+                  onOpenShopOrganizer();
+                }}
+                title="Organizar Setores da Loja e Prioridade da Fila (O)"
+                className="hidden sm:flex items-center gap-1.5 px-2.5 py-2 text-xs font-bold text-teal-200 bg-slate-900 hover:bg-slate-800 border border-teal-700/50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <LayoutGrid className="w-4 h-4 text-teal-400" />
+                <span className="hidden xl:inline">Organizar</span>
               </button>
             )}
 
@@ -324,6 +368,7 @@ export const HUD: React.FC<HUDProps> = ({
             )}
 
             <button
+              data-tour="planner-btn"
               onClick={() => {
                 sound.playClick();
                 onOpenDailyPlanner();
@@ -378,6 +423,17 @@ export const HUD: React.FC<HUDProps> = ({
               className="sm:hidden text-emerald-300 font-bold underline cursor-pointer shrink-0"
             >
               Funcionários
+            </button>
+          )}
+          {onOpenShopOrganizer && (
+            <button
+              onClick={() => {
+                sound.playClick();
+                onOpenShopOrganizer();
+              }}
+              className="sm:hidden text-teal-300 font-bold underline cursor-pointer shrink-0"
+            >
+              Organizar
             </button>
           )}
           <button
@@ -622,8 +678,20 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
       )}
 
+      {/* Minimapa Urbano Interativo no canto superior direito */}
+      {getMinimapData && onPanToWorld && (
+        <div className="absolute right-3 sm:right-6 top-24 lg:top-16 z-20 pointer-events-none">
+          <CityMinimap
+            getMinimapData={getMinimapData}
+            onPanToWorld={onPanToWorld}
+            onCenterProperty={onCenterCamera}
+            businessName={gameData.businessName}
+          />
+        </div>
+      )}
+
       {/* Controles Flutuantes da Câmera & Perspectivas 1ª/3ª Pessoa */}
-      <aside className="absolute right-4 bottom-6 z-20 flex flex-col gap-2">
+      <aside data-tour="camera-controls" className="absolute right-4 bottom-6 z-20 flex flex-col gap-2">
         {onSetCameraPreset && (
           <div className="flex flex-col bg-slate-900/95 border border-slate-800 rounded-lg shadow-lg overflow-hidden text-[10px] font-bold">
             {activeRenderMode === '3d' && (
@@ -747,6 +815,20 @@ export const HUD: React.FC<HUDProps> = ({
           >
             <Sliders className="w-4 h-4 text-sky-400" />
           </button>
+
+          {onStartTutorial && (
+            <button
+              onClick={() => {
+                sound.playClick();
+                onStartTutorial();
+              }}
+              title="Iniciar Tutorial Interativo Guiado"
+              aria-label="Iniciar tutorial interativo guiado"
+              className="p-2.5 text-emerald-400 hover:text-emerald-300 hover:bg-slate-800 transition-colors border-l border-slate-800 flex-1 flex items-center justify-center cursor-pointer"
+            >
+              <Sparkle className="w-4 h-4" />
+            </button>
+          )}
 
           <button
             onClick={() => {

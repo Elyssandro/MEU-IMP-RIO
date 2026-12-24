@@ -75,9 +75,16 @@ export const StaffManagementModal: React.FC<StaffManagementModalProps> = ({
     if (staffSummary.balconistasCount === 0) return null;
     const base =
       staffSummary.balconistasCount >= 2 ? 8.5 : hasSeniorClerk ? 10.5 : 13;
-    const helperFactor = Math.max(0.68, 1 - staffSummary.auxiliaresCount * 0.16);
-    return Math.max(5.5, Number((base * helperFactor).toFixed(1)));
-  }, [hasSeniorClerk, staffSummary.auxiliaresCount, staffSummary.balconistasCount]);
+    const speedBoost =
+      (1 + Math.min(3, staffSummary.auxiliaresCount) * 0.16) *
+      (1 + bonuses.staffServiceSpeedBonusRatio);
+    return Math.max(4.0, Number((base / speedBoost).toFixed(1)));
+  }, [
+    bonuses.staffServiceSpeedBonusRatio,
+    hasSeniorClerk,
+    staffSummary.auxiliaresCount,
+    staffSummary.balconistasCount,
+  ]);
 
   return (
     <div

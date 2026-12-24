@@ -93,6 +93,7 @@ const DayHistoryEntrySchema = z.object({
   loanDeduction: z.number().optional(),
   utilityDeduction: z.number().optional(),
   wagesDeduction: z.number().optional(),
+  franchiseRoyaltyIncome: z.number().nonnegative().optional(),
   missedLoanCount: z.number().int().nonnegative().optional(),
   resultingBalance: z.number(),
   reputationChange: z.number().optional(),
@@ -135,6 +136,7 @@ export const GameSaveSchema = z.object({
   purchasedUpgrades: z.array(z.string()),
   unlockedSkills: z.array(z.string()).default([]),
   hiredStaff: z.array(z.string()).default([]),
+  shopLayoutSlots: z.array(z.string()).optional(),
   activeOrders: z.array(CustomerOrderSchema),
   activeEventId: z.string().nullable().optional(),
   ordersCompletedToday: z.number().int().nonnegative().optional(),
@@ -269,6 +271,9 @@ export function migrateAndValidateSave(raw: unknown): GameSaveData {
     hiredStaff: Array.isArray(obj.hiredStaff)
       ? obj.hiredStaff.filter((x): x is string => typeof x === 'string')
       : [],
+    shopLayoutSlots: Array.isArray(obj.shopLayoutSlots)
+      ? obj.shopLayoutSlots.filter((x): x is string => typeof x === 'string')
+      : undefined,
     activeOrders:
       parsedOrders.length > 0
         ? parsedOrders

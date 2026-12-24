@@ -30,9 +30,12 @@ export interface SkillBonusesSummary {
   tipBonusRatio: number;
   qualityBonusPoints: number;
   extraDailyOrders: number;
+  maxOrderLimitCapBonus: number;
   demandBonusRatio: number;
   reputationGainBonusRatio: number;
   reputationLossReductionRatio: number;
+  staffServiceSpeedBonusRatio: number;
+  dailyFranchiseRoyalties: number;
 }
 
 export interface StaffBonusesSummary {
@@ -57,6 +60,8 @@ export interface BusinessBonuses {
   fixedCostDiscountRatio: number;
   reputationGainMultiplier: number;
   reputationLossReductionRatio: number;
+  staffServiceSpeedBonusRatio: number;
+  dailyFranchiseRoyalties: number;
   dailyOrderLimit: number;
   dailyWages: number;
   hasCorporateTraffic: boolean;
@@ -66,30 +71,66 @@ export function computeSkillBonuses(unlockedSkills: string[] = []): SkillBonuses
   const unlocked = new Set(unlockedSkills);
   return {
     fixedCostDiscountRatio: Number(
-      (
+      Math.min(
+        0.45,
         (unlocked.has('skill_adm_controle_caixa') ? 0.15 : 0) +
-        (unlocked.has('skill_adm_gestao_enxuta') ? 0.15 : 0)
+          (unlocked.has('skill_adm_gestao_enxuta') ? 0.15 : 0) +
+          (unlocked.has('skill_frq_manual_padroes') ? 0.1 : 0)
       ).toFixed(2)
     ),
-    suppliesDiscountRatio: unlocked.has('skill_adm_compras_estrategicas') ? 0.12 : 0,
-    wasteReductionRatio: unlocked.has('skill_adm_gestao_enxuta') ? 0.3 : 0,
+    suppliesDiscountRatio: Number(
+      (
+        (unlocked.has('skill_adm_compras_estrategicas') ? 0.12 : 0) +
+        (unlocked.has('skill_log_cadeia_agil') ? 0.1 : 0) +
+        (unlocked.has('skill_log_hub_distribuicao') ? 0.1 : 0)
+      ).toFixed(2)
+    ),
+    wasteReductionRatio: Number(
+      (
+        (unlocked.has('skill_adm_gestao_enxuta') ? 0.3 : 0) +
+        (unlocked.has('skill_log_cadeia_agil') ? 0.15 : 0)
+      ).toFixed(2)
+    ),
     netMarginBonusRatio: Number(
       (
         (unlocked.has('skill_vnd_negociacao') ? 0.08 : 0) +
-        (unlocked.has('skill_vnd_fechamento_alto_ticket') ? 0.12 : 0)
+        (unlocked.has('skill_vnd_fechamento_alto_ticket') ? 0.12 : 0) +
+        (unlocked.has('skill_log_hub_distribuicao') ? 0.06 : 0) +
+        (unlocked.has('skill_frq_rede_unidades') ? 0.1 : 0)
       ).toFixed(2)
     ),
     tipBonusRatio: unlocked.has('skill_vnd_atendimento_premium') ? 0.25 : 0,
-    qualityBonusPoints: unlocked.has('skill_vnd_atendimento_premium') ? 5 : 0,
-    extraDailyOrders: unlocked.has('skill_vnd_fechamento_alto_ticket') ? 1 : 0,
-    demandBonusRatio: unlocked.has('skill_mkt_vitrine_magnetica') ? 0.12 : 0,
+    qualityBonusPoints:
+      (unlocked.has('skill_vnd_atendimento_premium') ? 5 : 0) +
+      (unlocked.has('skill_frq_manual_padroes') ? 6 : 0),
+    extraDailyOrders:
+      (unlocked.has('skill_vnd_fechamento_alto_ticket') ? 1 : 0) +
+      (unlocked.has('skill_log_estoque_inteligente') ? 1 : 0) +
+      (unlocked.has('skill_log_hub_distribuicao') ? 1 : 0),
+    maxOrderLimitCapBonus: unlocked.has('skill_log_hub_distribuicao') ? 2 : 0,
+    demandBonusRatio: Number(
+      (
+        (unlocked.has('skill_mkt_vitrine_magnetica') ? 0.12 : 0) +
+        (unlocked.has('skill_frq_licenciamento_marca') ? 0.1 : 0)
+      ).toFixed(2)
+    ),
     reputationGainBonusRatio: Number(
       (
         (unlocked.has('skill_mkt_presenca_local') ? 0.2 : 0) +
-        (unlocked.has('skill_mkt_autoridade_marca') ? 0.25 : 0)
+        (unlocked.has('skill_mkt_autoridade_marca') ? 0.25 : 0) +
+        (unlocked.has('skill_frq_rede_unidades') ? 0.2 : 0)
       ).toFixed(2)
     ),
     reputationLossReductionRatio: unlocked.has('skill_mkt_autoridade_marca') ? 0.35 : 0,
+    staffServiceSpeedBonusRatio: Number(
+      (
+        (unlocked.has('skill_log_estoque_inteligente') ? 0.18 : 0) +
+        (unlocked.has('skill_log_hub_distribuicao') ? 0.15 : 0)
+      ).toFixed(2)
+    ),
+    dailyFranchiseRoyalties:
+      (unlocked.has('skill_frq_licenciamento_marca') ? 65 : 0) +
+      (unlocked.has('skill_frq_rede_unidades') ? 135 : 0),
   };
 }
 
@@ -169,7 +210,7 @@ export function computeBusinessBonuses(
   const demandMultiplier = Number((1 + totalDemandBonus / 250 + skills.demandBonusRatio).toFixed(3));
   const suppliesDiscountRatio = Number(
     Math.min(
-      0.48,
+      0.55,
       (owned.has('upg_prod_estoque_atacado') ? 0.25 : 0) +
         skills.suppliesDiscountRatio +
         staff.suppliesDiscountRatio
@@ -193,7 +234,7 @@ export function computeBusinessBonuses(
   );
   const wasteReductionRatio = Number(
     Math.min(
-      0.75,
+      0.78,
       (owned.has('upg_equip_calibrador') ? 0.3 : 0) +
         (owned.has('upg_tec_pdv_cloud') ? 0.2 : 0) +
         skills.wasteReductionRatio +
@@ -206,7 +247,7 @@ export function computeBusinessBonuses(
       ? clampNonNegativeMoney(multiplyMoney(rawDailyWages, 1 - skills.fixedCostDiscountRatio))
       : rawDailyWages;
 
-  // Capacidade balanceada de atendimentos executáveis no mesmo dia (3 no Nv.1 até 8 no ápice)
+  // Capacidade balanceada de atendimentos executáveis no mesmo dia (3 no Nv.1 até 8 base, ou 10 com Logística Avançada)
   const baseLimit =
     BUSINESS_LEVELS[businessLevel]?.maxDailyOrders ??
     Math.min(7, Math.max(3, businessLevel + 2));
@@ -216,7 +257,8 @@ export function computeBusinessBonuses(
     (owned.has('upg_atend_totem_digital') ? 1 : 0) +
     skills.extraDailyOrders +
     staff.extraDailyOrders;
-  const dailyOrderLimit = Math.min(8, baseLimit + extraCapacity);
+  const maxOrderCap = 8 + skills.maxOrderLimitCapBonus;
+  const dailyOrderLimit = Math.min(maxOrderCap, baseLimit + extraCapacity);
 
   return {
     qualityBonusPoints,
@@ -228,6 +270,8 @@ export function computeBusinessBonuses(
     fixedCostDiscountRatio: skills.fixedCostDiscountRatio,
     reputationGainMultiplier: Number((1 + skills.reputationGainBonusRatio).toFixed(2)),
     reputationLossReductionRatio: skills.reputationLossReductionRatio,
+    staffServiceSpeedBonusRatio: skills.staffServiceSpeedBonusRatio,
+    dailyFranchiseRoyalties: skills.dailyFranchiseRoyalties,
     dailyOrderLimit,
     dailyWages,
     hasCorporateTraffic: owned.has('upg_mkt_trafego_pago'),
@@ -282,6 +326,7 @@ export interface DailyClosingResult {
   loanDeduction: number;
   utilityDeduction: number;
   wagesDeduction: number;
+  franchiseRoyaltyIncome: number;
   totalDeductions: number;
   missedLoanCount: number;
   reputationPenalty: number;
@@ -291,7 +336,7 @@ export interface DailyClosingResult {
 }
 
 /**
- * Calcula e aplica todos os débitos fixos do fechamento diário de forma transparente.
+ * Calcula e aplica todos os débitos fixos e royalties de franquias do fechamento diário de forma transparente.
  */
 export function computeDailyClosing(
   gameData: Pick<
@@ -303,7 +348,18 @@ export function computeDailyClosing(
   },
   activeEvent: DailyEvent | null
 ): DailyClosingResult {
-  let balance = gameData.money;
+  const bonuses = computeBusinessBonuses(
+    gameData.businessLevel || 1,
+    gameData.purchasedUpgrades,
+    gameData.unlockedSkills,
+    gameData.hiredStaff
+  );
+
+  const franchiseRoyaltyIncome = bonuses.dailyFranchiseRoyalties;
+  let balance =
+    franchiseRoyaltyIncome > 0
+      ? addMoney(gameData.money, franchiseRoyaltyIncome)
+      : gameData.money;
   let loanDeduction = 0;
   let missedLoanCount = 0;
   let reputationPenalty = 0;
@@ -328,13 +384,6 @@ export function computeDailyClosing(
       updatedLoans.push(loan);
     }
   }
-
-  const bonuses = computeBusinessBonuses(
-    gameData.businessLevel || 1,
-    gameData.purchasedUpgrades,
-    gameData.unlockedSkills,
-    gameData.hiredStaff
-  );
 
   let utilityDeduction = 0;
   if (gameData.completedActions.includes('consertar_eletricidade')) {
@@ -362,6 +411,7 @@ export function computeDailyClosing(
     loanDeduction,
     utilityDeduction,
     wagesDeduction,
+    franchiseRoyaltyIncome,
     totalDeductions,
     missedLoanCount,
     reputationPenalty,
